@@ -607,3 +607,45 @@ details.status summary::-webkit-details-marker { display: none; }
 .qr-ok span { font-size: 64px; }
 .qr-mini { background: #fff; border-radius: 10px; padding: 6px; width: 132px; height: 132px; flex: 0 0 auto; }
 .qr-mini svg { width: 100%; height: 100%; display: block; }
+
+/* أقرب رقم */
+.cl-hint { margin-top: 40px; font-size: 40px; text-align: center; color: var(--gold); font-weight: 700; font-family: var(--display); }
+.cl-hint small { display: block; font-size: 24px; color: var(--muted); font-weight: 400; margin-top: 10px; }
+.cl-answer { margin-top: 36px; font-size: 92px; text-align: center; font-weight: 700; color: var(--ok); font-family: var(--display); }
+.cl-answer small { font-size: 36px; color: var(--muted); }
+.cl-res .orr span { font-size: 26px; font-weight: 700; }
+.stg-i { animation: enter .6s var(--ease) both; }
+
+/* فقرة الافتتاح */
+.opening { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; position: relative; }
+.op-in { animation: opIn 1s var(--ease) both; }
+@keyframes opIn { from { opacity: 0; transform: translateY(30px) scale(.94); filter: blur(10px); } }
+.op-burst { font-size: 110px; filter: drop-shadow(0 20px 60px color-mix(in srgb, var(--gold) 55%, transparent)); }
+.op-date { font-size: 34px; color: var(--text); font-weight: 600; }
+.op-sub { font-size: 26px; color: var(--muted); }
+.op-teams { display: grid; justify-content: center; gap: 14px; margin-top: 26px; width: 100%; max-width: 1450px; }
+.op-team { background: color-mix(in srgb, var(--c) 14%, var(--card)); border: 2px solid color-mix(in srgb, var(--c) 65%, transparent); border-radius: 20px; padding: 14px 10px; text-align: center; font-size: 24px; font-weight: 700; font-family: var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 10px 40px color-mix(in srgb, var(--c) 30%, transparent); }
+.op-team span { display: block; font-size: 44px; }
+.op-pop { animation: opPop .7s cubic-bezier(.2, 1.6, .4, 1) both; }
+@keyframes opPop { from { opacity: 0; transform: scale(.3) rotate(-8deg); } }
+.op-dim { position: absolute; inset: -60px; background: radial-gradient(circle, color-mix(in srgb, var(--bg) 70%, transparent), color-mix(in srgb, var(--bg) 92%, transparent)); animation: opDim .6s ease both; pointer-events: none; }
+@keyframes opDim { from { opacity: 0; } to { opacity: 1; } }
+.op-num { position: absolute; top: 50%; left: 50%; font-size: 360px; font-weight: 800; color: var(--gold); font-family: var(--display); transform: translate(-50%, -50%); opacity: 0; animation: opNum 1s ease both; text-shadow: 0 0 80px color-mix(in srgb, var(--gold) 60%, transparent); }
+@keyframes opNum { 0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); } 18% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.7); } }
+.op-go { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 130px; font-weight: 800; white-space: nowrap; font-family: var(--display); background: linear-gradient(90deg, var(--gold2), var(--gold), var(--gold2)); -webkit-background-clip: text; background-clip: text; color: transparent; animation: opGo 1s cubic-bezier(.2, 1.5, .4, 1) both; }
+@keyframes opGo { from { opacity: 0; transform: translate(-50%, -50%) scale(.2); } }
+
+/* الجوائز */
+.awards { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
+.aw-head { font-size: 40px; color: var(--gold); font-weight: 700; font-family: var(--display); }
+.aw-head small { font-size: 22px; color: var(--muted); margin-inline-start: 12px; }
+.aw-card { width: 900px; background: linear-gradient(160deg, color-mix(in srgb, var(--gold) 14%, var(--card)), var(--card)); border: 2px solid color-mix(in srgb, var(--gold) 55%, transparent); border-radius: 40px; padding: 44px; text-align: center; box-shadow: 0 30px 90px color-mix(in srgb, var(--gold) 22%, transparent); }
+.aw-icon { font-size: 130px; line-height: 1.1; animation: float 4s ease-in-out infinite; }
+.aw-title { font-size: 58px; font-weight: 800; font-family: var(--display); margin-top: 8px; }
+.aw-team { margin-top: 26px; font-size: 40px; }
+.aw-team .tchip.big { font-size: 42px; padding: 12px 30px; }
+.aw-val { margin-top: 22px; font-size: 32px; color: var(--muted); }
+.aw-dots { display: flex; gap: 10px; }
+.aw-dots i { width: 14px; height: 14px; border-radius: 50%; background: var(--line); }
+.aw-dots i.on { background: var(--gold); transform: scale(1.3); }
+.aw-dots i.done { background: color-mix(in srgb, var(--gold) 50%, var(--line)); }

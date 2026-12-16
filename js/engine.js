@@ -1,14 +1,14 @@
 // منطق اللعبة: يعمل على جهاز المقدّم فقط، وهو المرجع الوحيد للحالة
 import { uid, shuffle, clone, rand } from './util.js';
-import { FLAGS, flagUrl, WORDS } from './questions.js';
+import { FLAGS, flagUrl, WORDS, NUMS } from './questions.js';
 import { wheelSegsFrom, defaultWheel } from './wheel.js';
 
 // الإعدادات الفعّالة: إعدادات المرحلة الحالية في البطولة إذا وُجدت
 export const S = (g) => (g.match && g.match.cfg) || g.settings;
 
-export const ROUND_ORDER = ['board', 'order', 'zoom', 'charades', 'speed', 'final'];
-export const ROUND_NAMES = { board: 'لوحة الفئات', speed: 'جولة السرعة', final: 'الرهان الأخير', charades: 'مثّلها بدون كلام', zoom: 'الصورة المقرّبة', order: 'رتّب الأحداث' };
-export const ROUND_ICONS = { board: '🎯', speed: '⚡', final: '💰', charades: '🎭', zoom: '🔍', order: '🔢' };
+export const ROUND_ORDER = ['board', 'order', 'closest', 'zoom', 'charades', 'speed', 'final'];
+export const ROUND_NAMES = { board: 'لوحة الفئات', speed: 'جولة السرعة', final: 'الرهان الأخير', charades: 'مثّلها بدون كلام', zoom: 'الصورة المقرّبة', order: 'رتّب الأحداث', closest: 'أقرب رقم' };
+export const ROUND_ICONS = { board: '🎯', speed: '⚡', final: '💰', charades: '🎭', zoom: '🔍', order: '🔢', closest: '🧮' };
 export const ROUND_DESC = {
   board: 'اختاروا الفئة والقيمة، وكل ما ارتفعت القيمة صعب السؤال',
   speed: 'أول فريق يضغط الزر يجاوب',
@@ -16,6 +16,7 @@ export const ROUND_DESC = {
   charades: 'واحد يمثّل الكلمة بدون كلام، والفريق يخمّن قبل ما يخلص الوقت',
   zoom: 'الصورة تبتعد شوي شوي، وكل ما خمّنتوا أبكر كانت النقاط أكثر',
   order: 'كل الفرق ترتب في نفس الوقت، والأسرع والأدق ياخذ أكثر',
+  closest: 'سؤال جوابه رقم، كل فريق يكتب تخمينه، والأقرب ياخذ ٣٠٠ نقطة، واللي يجيبه بالضبط ياخذ ٥٠٠',
 };
 export const LIFELINES = {
   fifty: { name: 'حذف إجابتين', icon: '✂️' },
@@ -42,7 +43,7 @@ export function defaultSettings() {
     sounds: true,
     surprises: true,
     lifelines: { fifty: true, steal: true, double: true },
-    rounds: { board: true, order: false, zoom: false, charades: false, speed: true, final: true },
+    rounds: { board: true, order: false, closest: false, zoom: false, charades: false, speed: true, final: true },
     wheel: false,
     wheelCfg: defaultWheel(),
     auto: false,
@@ -53,6 +54,8 @@ export function defaultSettings() {
     zoomTime: 20,
     orderCount: 3,
     orderTime: 45,
+    closestCount: 3,
+    closestTime: 30,
     betTime: 25,
     boardRows: 5,
     boardCats: 6,
@@ -235,6 +238,9 @@ function setupRound(g, bank) {
     m.zoom = { left: S(g).zoomCount, total: S(g).zoomCount };
   } else if (r === 'order') {
     m.ord = { left: S(g).orderCount, total: S(g).orderCount };
+  } else if (r === 'closest') {
+    const n = S(g).closestCount || 3;
+    m.cl = { left: n, total: n };
   } else if (r === 'charades') {
     m.ch = { order: m.teams.slice(), ti: 0 };
   }
@@ -254,6 +260,7 @@ export function roundDone(g) {
   if (r === 'speed') return m.speed.left <= 0 && !m.cur;
   if (r === 'zoom') return m.zoom.left <= 0 && !m.cur;
   if (r === 'order') return m.ord.left <= 0 && !m.cur;
+  if (r === 'closest') return m.cl.left <= 0 && !m.cur;
   if (r === 'charades') return m.ch.ti >= m.ch.order.length && !m.cur;
   if (r === 'final') return m.cur?.state === 'reveal';
   return true;
@@ -600,6 +607,7 @@ export function revealNow(g) {
   const cur = g.match?.cur;
   if (!cur || cur.kind === 'final') return;
   if (cur.kind === 'order') return orderFinish(g);
+  if (cur.kind === 'closest') return closestFinish(g);
   if (cur.kind === 'charades') return charadesEnd(cur);
   reveal(cur);
 }
@@ -636,6 +644,7 @@ export function nextAfterReveal(g) {
   const cur = m.cur;
   if (!cur || cur.state !== 'reveal') return;
   pushPast(m, cur);
+  statQuestion(g, cur);
   if (cur.kind === 'board') {
     const [ci, ri] = cur.cell;
     m.board.cols[ci].cells[ri].used = true;
@@ -650,6 +659,10 @@ export function nextAfterReveal(g) {
     m.cur = null;
     m.ord.left--;
     if (m.ord.left <= 0) m.stage = 'roundEnd';
+  } else if (cur.kind === 'closest') {
+    m.cur = null;
+    m.cl.left--;
+    if (m.cl.left <= 0) m.stage = 'roundEnd';
   } else if (cur.kind === 'charades') {
     m.cur = null;
     m.ch.ti++;
@@ -675,6 +688,7 @@ export function onTimeout(g) {
   if (Date.now() < cur.timer.end) return false;
   if (cur.kind === 'charades') { charadesEnd(cur); return true; }
   if (cur.kind === 'order') { orderFinish(g); return true; }
+  if (cur.kind === 'closest') { closestFinish(g); return true; }
   if (cur.kind === 'zoom' && cur.state === 'answer') { judge(g, false); return true; }
   if (cur.kind === 'final' && cur.state === 'bet') { finalShow(g); return true; }
   if (cur.kind === 'board') {
@@ -715,6 +729,7 @@ export function submit(g, team, a) {
     return true;
   }
   if (cur.state !== 'answer') return false;
+  if (cur.kind === 'closest') return closestSet(g, team, a);
   if (cur.kind === 'order') {
     if (cur.subs[team]) return false;
     cur.subs[team] = { a, t: Date.now() };
@@ -783,6 +798,8 @@ export function buzz(g, team) {
   if (cur.state !== 'buzz' && cur.state !== 'answer') return false;
   cur.order.push(team);
   if (cur.state === 'buzz') {
+    const t0 = cur.kind === 'zoom' ? cur.zoom.start : cur.openedAt;
+    if (t0 && cur.order.length === 1) statFast(g, team, Date.now() - t0);
     cur.active = team;
     cur.state = 'answer';
     if (cur.kind === 'zoom') {
@@ -841,6 +858,7 @@ export function finalReveal(g) {
   }
   reveal(cur);
   m.stage = 'roundEnd';
+  statQuestion(g, cur);
 }
 
 // ---------- نهاية المباراة ----------
@@ -868,6 +886,7 @@ export function startTiebreak(g, bank) {
 export function finishMatch(g) {
   const m = g.match;
   const r = ranking(m);
+  statMatch(g, m, r);
   const rec = { id: m.id, teams: m.teams, scores: { ...m.scores }, winner: r[0], at: Date.now(), tMatchId: m.tMatchId, cut: m.cut || 1, order: r };
   g.history.push(rec);
   if (g.tournament && m.tMatchId) {
@@ -1172,6 +1191,7 @@ export function publicState(g) {
     if (cur) {
       const showAns = cur.revealed && S(g).showAnswer;
       if (cur.q) delete cur.q._p;
+      if (cur.kind === 'closest' && !cur.revealed && cur.q) delete cur.q.answer;
       delete cur.base;
       if (cur.q && !showAns) {
         delete cur.q.correct;
@@ -1323,4 +1343,139 @@ export function refreshQuestion(g, nq) {
     }
   }
   return true;
+}
+
+// ---------- أقرب رقم ----------
+export function closestShow(g) {
+  const m = g.match;
+  if (m.cur || !m.cl || m.cl.left <= 0) return false;
+  let pool = NUMS.map((x, i) => i).filter((i) => !g.used['n:' + i]);
+  if (!pool.length) { NUMS.forEach((_, i) => delete g.used['n:' + i]); pool = NUMS.map((_, i) => i); }
+  const i = pool[rand(pool.length)];
+  g.used['n:' + i] = true;
+  const [text, answer, unit] = NUMS[i];
+  const q = { id: 'num-' + i, type: 'num', text, answer, unit, catName: 'أقرب رقم', catIcon: '🧮', answerText: `${fmtNum(answer)} ${unit}` };
+  m.cur = { kind: 'closest', state: 'answer', q, subs: {}, result: {}, revealed: false, timer: null, base: { ...m.scores }, openedAt: Date.now() };
+  timerStart(m.cur, S(g).closestTime || 30);
+  return true;
+}
+export const fmtNum = (n) => Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+// يقبل الأرقام العربية والإنجليزية والفواصل
+export function parseNum(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  const s = String(v ?? '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٬,\s]/g, '').replace('٫', '.');
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+export function closestSet(g, team, v) {
+  const m = g.match;
+  const cur = m?.cur;
+  if (!cur || cur.kind !== 'closest' || cur.state !== 'answer' || !m.teams.includes(team)) return false;
+  const n = parseNum(v);
+  if (n == null) return false;
+  cur.subs[team] = { a: n, t: Date.now() };
+  if (m.teams.every((t) => cur.subs[t])) closestFinish(g);
+  return true;
+}
+export function closestFinish(g) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.kind !== 'closest' || cur.state !== 'answer') return false;
+  const ans = cur.q.answer;
+  let best = Infinity;
+  for (const t of m.teams) if (cur.subs[t]) best = Math.min(best, Math.abs(cur.subs[t].a - ans));
+  cur.winners = [];
+  cur.pts = {};
+  for (const t of m.teams) {
+    const s = cur.subs[t];
+    const win = s && Math.abs(s.a - ans) === best;
+    cur.result[t] = !!win;
+    cur.pts[t] = win ? (best === 0 ? 500 : 300) : 0;
+    if (win) { cur.winners.push(t); m.scores[t] += cur.pts[t]; }
+  }
+  cur.exact = best === 0;
+  if (cur.winners.length) cur.won = { team: cur.winners[0], pts: cur.pts[cur.winners[0]] };
+  reveal(cur);
+  return true;
+}
+
+// ---------- الإحصائيات والجوائز ----------
+function stats(g) {
+  if (!g.stats) g.stats = { fast: null, correct: {}, cat: {}, bet: null, comeback: null, top: null, closest: {}, exact: [] };
+  return g.stats;
+}
+function statFast(g, team, ms) {
+  const st = stats(g);
+  if (ms > 150 && (!st.fast || ms < st.fast.ms)) st.fast = { team, ms };
+}
+function statQuestion(g, cur) {
+  const st = stats(g);
+  if (cur.gift) return;
+  for (const [t, ok] of Object.entries(cur.result || {})) {
+    if (ok !== true) continue;
+    st.correct[t] = (st.correct[t] || 0) + 1;
+    const cat = cur.q?.catName;
+    if (cat && cur.kind !== 'closest') {
+      st.cat[cat] = st.cat[cat] || {};
+      st.cat[cat][t] = (st.cat[cat][t] || 0) + 1;
+      st.catIcons = st.catIcons || {};
+      st.catIcons[cat] = cur.q.catIcon || '';
+    }
+  }
+  if (cur.kind === 'final') {
+    for (const [t, b] of Object.entries(cur.bets || {})) {
+      if (b > 0 && (!st.bet || b > st.bet.amount)) st.bet = { team: t, amount: b, won: cur.result[t] === true };
+    }
+  }
+  if (cur.kind === 'closest') {
+    for (const t of cur.winners || []) st.closest[t] = (st.closest[t] || 0) + 1;
+    if (cur.exact) for (const t of cur.winners) st.exact.push({ team: t, q: cur.q.text });
+  }
+  // أكبر فارق تأخّر لكل فريق في المباراة
+  const m = g.match;
+  if (m) {
+    m.gap = m.gap || {};
+    for (const t of m.teams) {
+      const others = m.teams.filter((x) => x !== t).map((x) => m.scores[x]);
+      if (!others.length) continue;
+      const d = m.scores[t] - Math.max(...others);
+      m.gap[t] = Math.min(m.gap[t] ?? 0, d);
+    }
+  }
+}
+function statMatch(g, m, r) {
+  const st = stats(g);
+  const w = r[0];
+  const behind = -(m.gap?.[w] ?? 0);
+  if (behind > 0 && (!st.comeback || behind > st.comeback.gap)) st.comeback = { team: w, gap: behind };
+  for (const t of m.teams) if (!st.top || m.scores[t] > st.top.score) st.top = { team: t, score: m.scores[t] };
+}
+// جمع الأعداد بالعربي: إجابة واحدة، إجابتين، ٣ إجابات، ١١ إجابة
+function cnt(n, one, two, few, many) {
+  if (n === 1) return one;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return `${fmtNum(n)} ${few}`;
+  return `${fmtNum(n)} ${many}`;
+}
+export function computeAwards(g) {
+  const st = g.stats;
+  if (!st) return [];
+  const out = [];
+  const maxOf = (obj) => {
+    let best = null;
+    for (const [t, v] of Object.entries(obj || {})) if (!best || v > best[1]) best = [t, v];
+    return best;
+  };
+  if (st.fast) out.push({ icon: '⚡', title: 'أسرع جرس', team: st.fast.team, value: `ضغطوا الزر بعد ${fmtNum(Math.round(st.fast.ms / 100) / 10)} ثانية بس` });
+  const c = maxOf(st.correct);
+  if (c && c[1] > 0) out.push({ icon: '🧠', title: 'العقل المدبّر', team: c[0], value: `${cnt(c[1], 'إجابة صحيحة وحدة', 'إجابتين صحيحتين', 'إجابات صحيحة', 'إجابة صحيحة')}` });
+  const cats = Object.entries(st.cat || {}).map(([cat, o]) => [cat, maxOf(o)]).filter(([, b]) => b && b[1] >= 2).sort((a, b) => b[1][1] - a[1][1]).slice(0, 3);
+  for (const [cat, b] of cats) out.push({ icon: st.catIcons?.[cat] || '📚', title: `ملوك ${cat}`, team: b[0], value: `${cnt(b[1], 'إجابة وحدة', 'إجابتين صحيحتين', 'إجابات صحيحة', 'إجابة صحيحة')} في الفئة` });
+  if (st.bet) out.push({ icon: '💰', title: 'أجرأ رهان', team: st.bet.team, value: `راهنوا بـ ${fmtNum(st.bet.amount)} نقطة و${st.bet.won ? 'كسبوها 🎉' : 'خسروها 😅'}` });
+  if (st.comeback && st.comeback.gap >= 100) out.push({ icon: '🔥', title: 'أكبر عودة', team: st.comeback.team, value: `كانوا متأخرين ${fmtNum(st.comeback.gap)} نقطة وفازوا` });
+  const cl = maxOf(st.closest);
+  if (cl && cl[1] > 0) out.push({ icon: '🧮', title: 'عين الصقر', team: cl[0], value: st.exact?.some((e) => e.team === cl[0]) ? 'جابوا الرقم بالضبط!' : `الأقرب في ${cnt(cl[1], 'سؤال أرقام واحد', 'سؤالين', 'أسئلة', 'سؤال')}` });
+  if (st.top) out.push({ icon: '🚀', title: 'أعلى نتيجة في مباراة', team: st.top.team, value: `${fmtNum(st.top.score)} نقطة` });
+  return out;
 }

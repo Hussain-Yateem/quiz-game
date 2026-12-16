@@ -19,7 +19,7 @@ export function viewKey(p) {
     const c = m.cur;
     return ['m', m.ri, m.stage, c?.kind, c?.cell?.join('-'), c?.q?.id, c?.state === 'surprise' ? 's' : '', c?.kind === 'charades' ? c.team + c.state : '', m.spin ? m.spin.at : ''].join('|');
   }
-  return s + '|' + (p.screen?.rec?.id || '');
+  return s + '|' + (p.screen?.rec?.id || '') + '|' + (p.screen?.i ?? '') + '|' + (p.screen?.at ?? '');
 }
 
 export function renderStage(p) {
@@ -32,6 +32,8 @@ export function renderStage(p) {
   else if (k === 'standings') body = standingsView(p);
   else if (k === 'result') body = result(p);
   else if (k === 'podium') body = podium(p);
+  else if (k === 'opening') body = opening(p);
+  else if (k === 'awards') body = awards(p);
   else if (k === 'match' && p.match) body = matchView(p);
   else body = lobby(p);
   return `<div class="stage-inner k-${k}">${body}</div>`;
@@ -252,6 +254,7 @@ function matchView(p) {
   else if (c?.kind === 'final') center = finalView(p, m, c);
   else if (c?.kind === 'charades') center = charadesView(p, m, c);
   else if (c?.kind === 'order') center = orderRoundView(p, m, c);
+  else if (c?.kind === 'closest') center = closestView(p, m, c);
   else if (c?.kind === 'zoom') center = zoomView(p, m, c);
   else if (c && c.q) center = questionView(p, m, c);
   else if (c) center = '';
@@ -260,8 +263,9 @@ function matchView(p) {
   else if (r === 'speed') center = waitView('⚡', 'استعدوا... السؤال جاي');
   else if (r === 'zoom') center = waitView('🔍', 'استعدوا للصورة الجاية');
   else if (r === 'order') center = waitView('🔢', 'استعدوا للترتيب');
+  else if (r === 'closest') center = waitView('🧮', 'استعدوا... سؤال الأرقام جاي');
   else if (r === 'charades') center = waitView('🎭', 'الفريق التالي يستعد');
-  const left = r === 'speed' && m.speed ? m.speed : r === 'zoom' && m.zoom ? m.zoom : r === 'order' && m.ord ? m.ord : null;
+  const left = r === 'speed' && m.speed ? m.speed : r === 'zoom' && m.zoom ? m.zoom : r === 'order' && m.ord ? m.ord : r === 'closest' && m.cl ? m.cl : null;
   const header = `<div class="mhead"><div class="mtitle">${esc(p.title)}</div><div class="mround">${ROUND_ICONS[r] || ''} ${ROUND_NAMES[r] || ''}${left ? ` <small>${ar(Math.min(left.total, left.total - left.left + 1))} من ${ar(left.total)}</small>` : ''}</div></div>`;
   return `<div class="match">${header}<div class="mcenter">${center}</div>${scorebar(p, m)}</div>`;
 }
@@ -379,6 +383,71 @@ function orderRoundView(p, m, c) {
   return `<div class="qview"><div class="qmain A"><div class="qmeta"><span class="qcat">${esc(q.catIcon)} ${esc(q.catName)}</span><span class="qval">🔢 رتّبوا من جوالاتكم</span></div>
     <div class="qtext ${q.text.length > 70 ? 'long' : ''}">${esc(q.text)}</div>${questionBody(p, c, { showChosen: false })}</div>
     <div class="qside">${side}</div></div>`;
+}
+
+// ---------- أقرب رقم ----------
+const nf = (n) => Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+function closestView(p, m, c) {
+  const q = c.q;
+  let side;
+  let main;
+  if (c.state === 'reveal') {
+    const ans = q.answer;
+    const rows = m.teams
+      .map((id) => ({ id, a: c.subs?.[id]?.a, d: c.subs?.[id] ? Math.abs(c.subs[id].a - ans) : Infinity }))
+      .sort((a, b) => a.d - b.d);
+    side = `<div class="order-res cl-res">${rows.map((r, i) => `<div class="orr ${(c.winners || []).includes(r.id) ? 'full' : ''} stg-i" style="animation-delay:${0.25 + i * 0.25}s">${chip(p, r.id)}<span>${r.a != null ? nf(r.a) : '—'}</span><b>${(c.winners || []).includes(r.id) ? '+' + ar(c.pts?.[r.id] || 0) : r.a != null ? 'فرق ' + nf(r.d) : ''}</b></div>`).join('')}</div>`;
+    main = `<div class="cl-answer pop">${c.exact ? '🎯 ' : '✅ '}${nf(ans)} <small>${esc(q.unit)}</small></div>`;
+  } else {
+    side = timerHtml(c) + `<div class="answered-list">${m.teams.map((id) => `<div class="al ${c.subs?.[id] ? 'done' : ''}">${chip(p, id)}${c.subs?.[id] ? '✓' : '…'}</div>`).join('')}</div>`;
+    main = `<div class="cl-hint">✍️ اكتبوا تخمينكم من الجوال<small>الأقرب ياخذ ${ar(300)}، والجواب بالضبط ${ar(500)}</small></div>`;
+  }
+  return `<div class="qview"><div class="qmain A"><div class="qmeta"><span class="qcat">🧮 أقرب رقم</span><span class="qval">الوحدة: ${esc(q.unit)}</span></div>
+    <div class="qtext ${q.text.length > 70 ? 'long' : ''}">${esc(q.text)}</div>${main}</div>
+    <div class="qside">${side}</div></div>`;
+}
+
+// ---------- فقرة الافتتاح ----------
+const hostNowS = (p) => Date.now() - (p._off || 0);
+export function openingLen(n) { return 3 + n * 0.45 + 1.6 + 5 + 1.5; }
+function opening(p) {
+  const sc = p.screen;
+  const el = Math.max(0, (hostNowS(p) - sc.at) / 1000);
+  const d = (t) => `animation-delay:${(t - el).toFixed(2)}s`;
+  const n = p.teams.length;
+  const date = new Date(sc.at).toLocaleDateString('ar-BH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const t = p.tournament;
+  const sub = p.mode === 'tournament' ? `بطولة ${ar(n)} فرق — ${FORMATS[t.format]}` : `${ar(n)} فرق`;
+  const cs = 3 + n * 0.45 + 1.6;
+  const cols = n <= 4 ? n : n <= 8 ? 4 : n <= 12 ? 6 : 8;
+  return `<div class="opening">
+    <div class="op-burst op-in" style="${d(0)}">🏆</div>
+    <h1 class="big-title op-in" style="${d(0.5)};font-size:${n > 12 ? 64 : 84}px">${esc(p.title)}</h1>
+    <div class="op-date op-in" style="${d(1.3)}">${esc(date)}</div>
+    <div class="op-sub op-in" style="${d(1.9)}">${sub}</div>
+    <div class="op-teams" style="grid-template-columns:repeat(${cols},minmax(0,${n <= 4 ? 300 : 230}px))">${p.teams.map((tm, i) => `<div class="op-team op-pop" style="--c:${tm.color};${d(3 + i * 0.45)}"><span>${esc(tm.icon)}</span>${esc(tm.name)}</div>`).join('')}</div>
+    <div class="op-dim" style="${d(cs - 0.3)}"></div>
+    ${[5, 4, 3, 2, 1].map((k, i) => `<div class="op-num" style="${d(cs + i)}">${ar(k)}</div>`).join('')}
+    <div class="op-go" style="${d(cs + 5)}">يلا نبدأ! 🚀</div>
+  </div>`;
+}
+
+// ---------- الجوائز ----------
+function awards(p) {
+  const sc = p.screen;
+  const list = sc.list || [];
+  const a = list[sc.i || 0];
+  if (!a) return `<div class="center-msg"><h2>ما فيه جوائز</h2></div>`;
+  return `<div class="awards">
+    <div class="aw-head">🏅 جوائز البطولة <small>${ar((sc.i || 0) + 1)} من ${ar(list.length)}</small></div>
+    <div class="aw-card A">
+      <div class="aw-icon">${esc(a.icon)}</div>
+      <div class="aw-title">${esc(a.title)}</div>
+      <div class="aw-team pop" style="animation-delay:.6s">${chip(p, a.team, 'big')}</div>
+      <div class="aw-val">${esc(a.value)}</div>
+    </div>
+    <div class="aw-dots">${list.map((_, i) => `<i class="${i === (sc.i || 0) ? 'on' : i < (sc.i || 0) ? 'done' : ''}"></i>`).join('')}</div>
+  </div>`;
 }
 
 function scorebar(p, m) {

@@ -117,6 +117,7 @@ function celebrate(a, b) {
   if (!a || !b) return;
   const sk = b.screen?.kind;
   if (sk !== a.screen?.kind && (sk === 'result' || sk === 'podium')) setTimeout(() => confetti(220), sk === 'podium' ? 1600 : 300);
+  if (sk === 'awards' && (a.screen?.kind !== 'awards' || a.screen.i !== b.screen.i)) setTimeout(() => confetti(140), 700);
   const ca = a.match?.cur;
   const cb = b.match?.cur;
   if (cb && cb.won && cb.state === 'reveal' && ca?.state !== 'reveal') confetti(90);
@@ -128,6 +129,8 @@ export function playSounds(a, b) {
   const cb = b.match?.cur;
   const sk = b.screen?.kind;
   if (sk !== a.screen?.kind && (sk === 'result' || sk === 'podium')) return sfx.fanfare();
+  if (sk === 'awards' && (a.screen?.kind !== 'awards' || a.screen.i !== b.screen.i)) return sfx.fanfare();
+  if (sk === 'opening' && a.screen?.kind !== 'opening') return sfx.reveal();
   if (b.tournament && a.tournament && b.tournament.drawn > a.tournament.drawn) return sfx.draw();
   if (b.match?.spin && b.match.spin.at !== a.match?.spin?.at) return sfx.spin();
   if (!cb) {

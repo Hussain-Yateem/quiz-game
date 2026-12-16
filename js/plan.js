@@ -1,11 +1,12 @@
 // المخطط الذكي للبطولة: يختار الشكل والجولات حسب عدد الفرق والوقت المتاح
 import { ar } from './util.js';
 
-export const GAME_KEYS = ['board', 'wheel', 'order', 'zoom', 'charades', 'speed', 'final'];
+export const GAME_KEYS = ['board', 'wheel', 'order', 'closest', 'zoom', 'charades', 'speed', 'final'];
 export const GAME_NAMES = {
   board: '🎯 لوحة الفئات',
   wheel: '🎡 عجلة الحظ',
   order: '🔢 رتّب الأحداث',
+  closest: '🧮 أقرب رقم',
   zoom: '🔍 الصورة المقرّبة',
   charades: '🎭 مثّلها بدون كلام',
   speed: '⚡ جولة السرعة',
@@ -13,7 +14,7 @@ export const GAME_NAMES = {
 };
 export const STAGE_NAMES = { group: 'دور المجموعات', ko: 'الأدوار الإقصائية', final: 'النهائي' };
 
-const NO_ROUNDS = { board: false, order: false, zoom: false, charades: false, speed: false, final: false };
+const NO_ROUNDS = { board: false, order: false, closest: false, zoom: false, charades: false, speed: false, final: false };
 
 // تقدير مدة مباراة بالدقائق
 export function estimateMatch(cfg, nTeams, base, nCats = 99) {
@@ -26,6 +27,7 @@ export function estimateMatch(cfg, nTeams, base, nCats = 99) {
   }
   if (r.order) t += 0.35 + cfg.orderCount * (((base.orderTime || 45) / 60) * 0.7 + 0.35);
   if (r.zoom) t += 0.35 + cfg.zoomCount * 0.75;
+  if (r.closest) t += 0.35 + (cfg.closestCount || 2) * (((base.closestTime || 30) / 60) * 0.8 + 0.45);
   if (r.charades) t += 0.35 + nTeams * ((cfg.charadesTime || base.charadesTime || 60) / 60 + 0.6);
   if (r.speed) t += 0.35 + cfg.speedCount * 0.6;
   if (r.final) t += 0.35 + 2.3;
@@ -86,7 +88,7 @@ export function estimateTournament(n, st, stages, base, nCats) {
 }
 
 function stageDefaults(stage, groupSize, allow) {
-  const s = { rounds: { ...NO_ROUNDS }, wheel: false, boardCats: 4, boardRows: 2, speedCount: 3, orderCount: 1, zoomCount: 2, charadesTime: 45 };
+  const s = { rounds: { ...NO_ROUNDS }, wheel: false, boardCats: 4, boardRows: 2, speedCount: 3, orderCount: 1, closestCount: 2, zoomCount: 2, charadesTime: 45 };
   const R = s.rounds;
   if (stage === 'group') {
     R.board = allow.board;
@@ -103,6 +105,7 @@ function stageDefaults(stage, groupSize, allow) {
     R.board = allow.board;
     s.wheel = allow.board && allow.wheel;
     R.order = allow.order;
+    R.closest = allow.closest;
     R.zoom = allow.zoom;
     R.charades = allow.charades;
     R.speed = allow.speed;
@@ -110,7 +113,7 @@ function stageDefaults(stage, groupSize, allow) {
   }
   // إذا ما بقى شي، نحط أي لعبة مسموحة
   if (!Object.values(R).some(Boolean)) {
-    for (const k of ['board', 'speed', 'order', 'zoom', 'final', 'charades']) if (allow[k]) { R[k] = true; break; }
+    for (const k of ['board', 'speed', 'order', 'closest', 'zoom', 'final', 'charades']) if (allow[k]) { R[k] = true; break; }
   }
   return s;
 }
@@ -131,6 +134,7 @@ export function planTournament({ n, minutes, games, base, nCats = 99, structure 
     () => K.speedCount > 2 && (K.speedCount = 2),
     () => F.charadesTime > 30 && F.rounds.charades && (F.charadesTime = 30),
     () => F.zoomCount > 1 && F.rounds.zoom && (F.zoomCount = 1),
+    () => F.closestCount > 1 && F.rounds.closest && (F.closestCount = 1),
     () => K.boardCats > 3 && (K.boardCats = 3),
     () => G.boardRows > 3 && (G.boardRows = 3),
     () => G.boardRows > 2 && (G.boardRows = 2),
@@ -138,6 +142,7 @@ export function planTournament({ n, minutes, games, base, nCats = 99, structure 
     () => F.rounds.zoom && hasOther(F, 'zoom') && !(F.rounds.zoom = false),
     () => F.wheel && !(F.wheel = false),
     () => F.rounds.order && hasOther(F, 'order') && !(F.rounds.order = false),
+    () => F.rounds.closest && hasOther(F, 'closest') && !(F.rounds.closest = false),
     () => G.speedCount > 2 && (G.speedCount = 2),
     () => K.rounds.final && hasOther(K, 'final') && !(K.rounds.final = false),
     () => F.rounds.charades && hasOther(F, 'charades') && !(F.rounds.charades = false),
@@ -157,6 +162,7 @@ export function planTournament({ n, minutes, games, base, nCats = 99, structure 
     if (e.total < minutes * 0.75) {
       const adds = [
         () => allow.order && !K.rounds.order && (K.rounds.order = true),
+        () => allow.closest && !K.rounds.closest && (K.rounds.closest = true) && (K.closestCount = 1),
         () => G.speedCount < 5 && allow.speed && G.rounds.speed && (G.speedCount = 5),
         () => F.charadesTime < 60 && F.rounds.charades && (F.charadesTime = 60),
         () => allow.zoom && !K.rounds.zoom && (K.rounds.zoom = true),

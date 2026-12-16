@@ -17,6 +17,11 @@ export async function teamApp(root, code, teamId) {
   let betVal = null;
   let betQ = null;
   let openDraft = '';
+  let numQ = null;
+  let numDraft = '';
+  let numEdit = false;
+  let numSent = '';
+  const nf = (n) => Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
   let pickedLocal = {}; // qid -> answer index chosen locally
   let buzzedLocal = null;
   let offset = 0;
@@ -67,10 +72,17 @@ export async function teamApp(root, code, teamId) {
   const T = (id) => p.teams.find((t) => t.id === id) || { name: '—', color: '#555', icon: '❔' };
   const chip = (id) => { const t = T(id); return `<span class="tchip" style="--c:${t.color}"><b>${esc(t.icon)}</b>${esc(t.name)}</span>`; };
 
+  let lastKey = '';
   function render() {
     const t = me();
     const ae = document.activeElement;
     if (ae && ae.id === 'openIn') openDraft = ae.value;
+    if (ae && ae.id === 'numIn') numDraft = ae.value;
+    // لا نعيد الرسم وهم يكتبون، إلا إذا تغيّر السؤال نفسه
+    const cc = p.match?.cur;
+    const key = [cc?.kind, cc?.state, cc?.q?.id, cc?.active, !!cc?.subs?.[teamId]].join('|');
+    if (ae && (ae.id === 'numIn' || ae.id === 'openIn') && key === lastKey) return;
+    lastKey = key;
     const m = p.match;
     const inMatch = m && m.teams.includes(teamId);
     const score = inMatch ? m.scores[teamId] : null;
@@ -131,6 +143,7 @@ export async function teamApp(root, code, teamId) {
     }
     if (!c && (r === 'speed' || r === 'zoom')) return `<div class="msg">${ROUND_ICONS[r]} استعدوا للسؤال الجاي</div><button class="buzzer" disabled>اضغط</button>`;
     if (!c && r === 'order') return `<div class="msg">🔢 استعدوا للترتيب الجاي</div>`;
+    if (!c && r === 'closest') return `<div class="msg">🧮 استعدوا لسؤال الأرقام</div>`;
     if (!c && r === 'charades') return `<div class="msg">🎭 استعدوا</div>`;
     if (!c) return `<div class="msg">⏳</div>`;
     if (c.state === 'surprise') {
@@ -141,6 +154,7 @@ export async function teamApp(root, code, teamId) {
     if (c.kind === 'speed' || c.kind === 'zoom') return speedBody(m, c);
     if (c.kind === 'charades') return charadesBody(m, c);
     if (c.kind === 'order') return orderBody(m, c);
+    if (c.kind === 'closest') return closestBody(m, c);
     if (c.kind === 'final') return finalBody(m, c);
     return '';
   }
@@ -247,6 +261,23 @@ export async function teamApp(root, code, teamId) {
       <div class="muted" style="text-align:center">${ar(c.got.length)} كلمات صحيحة</div>`;
   }
 
+  function closestBody(m, c) {
+    const q = c.q;
+    if (c.state === 'reveal') {
+      const mine = c.subs?.[teamId]?.a;
+      const win = (c.winners || []).includes(teamId);
+      return `<div class="verdict ${win ? 'ok' : 'no'}">${win ? (c.exact ? `🎯 بالضبط! +${ar(c.pts?.[teamId] || 0)}` : `✅ أنتم الأقرب! +${ar(c.pts?.[teamId] || 0)}`) : '❌ فيه فريق أقرب'}</div>
+        <div class="t-q" style="text-align:center">الجواب: <b>${nf(q.answer)} ${esc(q.unit)}</b>${mine != null ? `<div class="muted" style="margin-top:6px">تخمينكم: ${nf(mine)}</div>` : ''}</div>`;
+    }
+    if (numQ !== q.id) { numQ = q.id; numDraft = ''; numEdit = false; numSent = ''; }
+    const sent = c.subs?.[teamId];
+    if (sent && !numEdit) return `<div class="t-q">${esc(q.text)}</div><div class="msg">📨 تم الإرسال<small>${esc(numSent || 'تخمينكم وصل')} ${numSent ? esc(q.unit) : ''}</small></div><button class="btn ghost wide" data-numedit>✏️ تعديل التخمين</button>`;
+    return `<div class="t-q">${esc(q.text)}</div>
+      <input type="text" inputmode="decimal" id="numIn" value="${esc(numDraft)}" placeholder="اكتبوا الرقم" style="font-size:30px;text-align:center;direction:ltr">
+      <div class="muted" style="text-align:center;margin:6px 0">الوحدة: ${esc(q.unit)}</div>
+      <button class="btn primary wide" data-numsend>إرسال التخمين</button>`;
+  }
+
   function orderBody(m, c) {
     if (c.state === 'reveal') {
       const n = c.q.items.length;
@@ -304,6 +335,19 @@ export async function teamApp(root, code, teamId) {
       } else if (el.hasAttribute('data-ordsend')) {
         send('answer', { a: orderSel.slice() });
         el.disabled = true;
+      } else if (el.hasAttribute('data-numsend')) {
+        const v = $('#numIn').value.trim();
+        const norm = v.replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,\s]/g, '').replace('٫', '.');
+        if (!/^-?\d+(\.\d+)?$/.test(norm)) return toast('اكتب رقم بس', 'bad');
+        send('answer', { a: norm });
+        numSent = nf(Number(norm));
+        numEdit = false;
+        numDraft = '';
+        el.disabled = true;
+        navigator.vibrate?.(30);
+      } else if (el.hasAttribute('data-numedit')) {
+        numEdit = true;
+        render();
       } else if (el.hasAttribute('data-opensend')) {
         const v = $('#openIn').value.trim();
         if (!v) return toast('اكتب الإجابة', 'bad');
@@ -335,6 +379,8 @@ export async function teamApp(root, code, teamId) {
     if (br) br.oninput = () => { betVal = Number(br.value); $('#betAmt').textContent = ar(betVal); };
     const oi = $('#openIn');
     if (oi) oi.oninput = () => (openDraft = oi.value);
+    const ni = $('#numIn');
+    if (ni) ni.oninput = () => (numDraft = ni.value);
   }
 
   render();

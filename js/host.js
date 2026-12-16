@@ -991,8 +991,8 @@ function stageEditor(stages, tab) {
   const sw = (k, label, on) => `<label class="switch"><span>${label}</span><input type="checkbox" data-sr="${k}" ${on ? 'checked' : ''}></label>`;
   return `<details ${stageEditor.open ? 'open' : ''} id="stDet"><summary style="cursor:pointer;list-style:none"><h3 style="margin:0">🎮 الألعاب في كل مرحلة <span class="muted" style="font-size:13px;font-weight:400">(اضغط للتخصيص)</span></h3></summary>
     <div class="seg" id="stTabs" style="margin-top:12px">${Object.entries(STAGE_NAMES).map(([k, v]) => `<button data-st="${k}" class="${tab === k ? 'on' : ''}">${v}</button>`).join('')}</div>
-    ${sw('board', GAME_NAMES.board, sg.rounds.board)}${sg.rounds.board ? sw('wheel', GAME_NAMES.wheel, sg.wheel) : ''}${sw('order', GAME_NAMES.order, sg.rounds.order)}${sw('zoom', GAME_NAMES.zoom, sg.rounds.zoom)}${sw('charades', GAME_NAMES.charades, sg.rounds.charades)}${sw('speed', GAME_NAMES.speed, sg.rounds.speed)}${sw('final', GAME_NAMES.final, sg.rounds.final)}
-    <div class="grid2">${sg.rounds.board ? num('boardCats', 'فئات اللوحة', [2, 3, 4, 5, 6]) + num('boardRows', 'أسئلة كل فئة', [2, 3, 4, 5]) : ''}${sg.rounds.speed ? num('speedCount', 'أسئلة السرعة', [2, 3, 4, 5, 7]) : ''}${sg.rounds.order ? num('orderCount', 'أسئلة الترتيب', [1, 2, 3]) : ''}${sg.rounds.zoom ? num('zoomCount', 'عدد الصور', [1, 2, 3, 4]) : ''}${sg.rounds.charades ? num('charadesTime', 'ثواني التمثيل', [30, 45, 60, 90]) : ''}</div>
+    ${sw('board', GAME_NAMES.board, sg.rounds.board)}${sg.rounds.board ? sw('wheel', GAME_NAMES.wheel, sg.wheel) : ''}${sw('order', GAME_NAMES.order, sg.rounds.order)}${sw('closest', GAME_NAMES.closest, sg.rounds.closest)}${sw('zoom', GAME_NAMES.zoom, sg.rounds.zoom)}${sw('charades', GAME_NAMES.charades, sg.rounds.charades)}${sw('speed', GAME_NAMES.speed, sg.rounds.speed)}${sw('final', GAME_NAMES.final, sg.rounds.final)}
+    <div class="grid2">${sg.rounds.board ? num('boardCats', 'فئات اللوحة', [2, 3, 4, 5, 6]) + num('boardRows', 'أسئلة كل فئة', [2, 3, 4, 5]) : ''}${sg.rounds.speed ? num('speedCount', 'أسئلة السرعة', [2, 3, 4, 5, 7]) : ''}${sg.rounds.order ? num('orderCount', 'أسئلة الترتيب', [1, 2, 3]) : ''}${sg.rounds.closest ? num('closestCount', 'أسئلة أقرب رقم', [1, 2, 3, 4]) : ''}${sg.rounds.zoom ? num('zoomCount', 'عدد الصور', [1, 2, 3, 4]) : ''}${sg.rounds.charades ? num('charadesTime', 'ثواني التمثيل', [30, 45, 60, 90]) : ''}</div>
   </details>`;
 }
 function bindStageEditor(box, stages, getTab, setTab, onChange) {
@@ -1040,18 +1040,20 @@ function settingsForm(s, opts = {}) {
     const v = path.split('.').reduce((o, k) => o[k], s);
     return `<label class="switch"><span>${label}</span><input type="checkbox" data-sw="${path}" ${v ? 'checked' : ''}></label>`;
   };
-  s.rounds = { board: false, order: false, zoom: false, charades: false, speed: false, final: false, ...s.rounds };
+  s.rounds = { board: false, order: false, closest: false, zoom: false, charades: false, speed: false, final: false, ...s.rounds };
+  if (!s.closestCount) s.closestCount = 3;
+  if (!s.closestTime) s.closestTime = 30;
   return `<h3 style="margin:0 0 6px">طريقة اللعب</h3>
     <div class="seg" data-seg="auto"><button data-v="0" class="${!s.auto ? 'on' : ''}">🎙️ بمقدّم</button><button data-v="1" class="${s.auto ? 'on' : ''}">🤖 تلقائي بدون مقدّم</button></div>
     <p class="muted" style="font-size:13px;margin:8px 0 0">${s.auto ? 'كل شي يمشي لحاله: الفرق تختار وتجاوب من جوالاتها، والتصحيح تلقائي. الأسئلة المفتوحة ما تنستخدم في هالوضع.' : 'المقدّم يتحكم بكل خطوة من جواله أو اللابتوب.'}</p>
     <label class="f">مظهر شاشة العرض</label>
     <div class="seg" data-seg="theme"><button data-v="dark" class="${s.theme !== 'light' ? 'on' : ''}">🌙 داكن</button><button data-v="light" class="${s.theme === 'light' ? 'on' : ''}">☀️ فاتح</button></div>
     ${opts.tournament ? '' : `    <h3 style="margin:22px 0 6px">الجولات</h3>
-    ${sw('rounds.board', '🎯 لوحة الفئات')}${sw('wheel', '🎡 عجلة الحظ في لوحة الفئات')}${sw('rounds.order', '🔢 رتّب الأحداث')}${sw('rounds.zoom', '🔍 الصورة المقرّبة')}${sw('rounds.charades', '🎭 مثّلها بدون كلام')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
-    <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>`}
+    ${sw('rounds.board', '🎯 لوحة الفئات')}${sw('wheel', '🎡 عجلة الحظ في لوحة الفئات')}${sw('rounds.order', '🔢 رتّب الأحداث')}${sw('rounds.closest', '🧮 أقرب رقم')}${sw('rounds.zoom', '🔍 الصورة المقرّبة')}${sw('rounds.charades', '🎭 مثّلها بدون كلام')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
+    <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('closestCount', 'أسئلة أقرب رقم', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>`}
     <div class="card row" style="margin-top:14px;align-items:center;gap:10px"><div class="grow"><b>🎡 خانات عجلة الحظ</b><div class="muted" style="font-size:13px">${wheelSummary(s.wheelCfg)}</div></div><button class="btn small" data-wheeled>تعديل</button></div>
     <h3 style="margin:22px 0 6px">الوقت والتحويل</h3>
-    <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('orderTime', 'وقت الترتيب', [20, 30, 45, 60, 90])}${num('zoomTime', 'مدة ابتعاد الصورة', [10, 15, 20, 30])}${num('charadesTime', 'وقت التمثيل لكل فريق', [30, 45, 60, 90, 120])}${num('charadesSkips', 'مرات التخطي في التمثيل', [0, 1, 2, 3, 5])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
+    <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('orderTime', 'وقت الترتيب', [20, 30, 45, 60, 90])}${num('closestTime', 'وقت أقرب رقم', [20, 30, 45, 60])}${num('zoomTime', 'مدة ابتعاد الصورة', [10, 15, 20, 30])}${num('charadesTime', 'وقت التمثيل لكل فريق', [30, 45, 60, 90, 120])}${num('charadesSkips', 'مرات التخطي في التمثيل', [0, 1, 2, 3, 5])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
     <label class="f">إذا أخطأ الفريق أو انتهى وقته</label>
     <div class="seg" data-seg="passMode"><button data-v="all" class="${s.passMode === 'all' ? 'on' : ''}">يدور على الكل</button><button data-v="one" class="${s.passMode === 'one' ? 'on' : ''}">لفريق واحد</button><button data-v="none" class="${s.passMode === 'none' ? 'on' : ''}">بدون تحويل</button></div>
     <label class="f">نقاط السؤال المحوَّل</label>
@@ -1436,7 +1438,7 @@ let apPaused = false;
 function apSignature() {
   const m = G.match;
   const c = m?.cur;
-  return [G.screen?.kind, m?.id, m?.stage, m?.ri, c?.kind, c?.state, c?.q?.id, c?.team, c?.order?.length, m?.speed?.left, m?.zoom?.left, m?.ord?.left, m?.ch?.ti, m?.spin?.at, G.tournament?.drawn, G.history.length].join('|');
+  return [G.screen?.kind, G.screen?.i, m?.id, m?.stage, m?.ri, c?.kind, c?.state, c?.q?.id, c?.team, c?.order?.length, m?.speed?.left, m?.zoom?.left, m?.ord?.left, m?.cl?.left, m?.ch?.ti, m?.spin?.at, G.tournament?.drawn, G.history.length].join('|');
 }
 function autopilot() {
   const sig = apSignature();
@@ -1452,7 +1454,15 @@ function autopilot() {
   if (!m) {
     if (sk === 'draw' && t && t.drawn < t.drawOrder.length && el > 1300) act(() => E.drawRevealMore(G, 1));
     else if (sk === 'draw' && t && t.drawn >= t.drawOrder.length && el > 4500) act(() => (G.screen = { kind: t.format === 'league' ? 'standings' : 'bracket' }));
-    else if (sk === 'result' && t && el > 7000) act(() => (G.screen = { kind: t.champion ? 'podium' : t.format === 'league' ? 'standings' : 'bracket' }));
+    else if (sk === 'result' && t && el > 7000) act(() => {
+      const aw = t.champion && !G.awardsShown ? E.computeAwards(G) : [];
+      G.screen = aw.length ? { kind: 'awards', i: 0, list: aw } : { kind: t.champion ? 'podium' : t.format === 'league' ? 'standings' : 'bracket' };
+    });
+    else if (sk === 'awards' && el > 6500) act(() => {
+      const s = G.screen;
+      if (s.i < s.list.length - 1) G.screen = { ...s, i: s.i + 1 };
+      else { G.awardsShown = true; G.screen = { kind: t?.champion ? 'podium' : 'lobby' }; }
+    });
     else if (t && !t.champion && (sk === 'bracket' || sk === 'standings') && el > 15000 && E.nextTournamentMatch(G)) act(() => E.startTournamentMatch(G, bank));
   } else if (m.stage === 'intro') {
     if (el > 4500) act(() => E.beginRound(G));
@@ -1468,9 +1478,10 @@ function autopilot() {
       else if (r === 'speed' && el > 2500) act(() => E.speedShow(G, bank));
       else if (r === 'zoom' && el > 2500) act(() => E.zoomShow(G, bank));
       else if (r === 'order' && el > 2500) act(() => E.orderShow(G, bank));
+      else if (r === 'closest' && el > 2500) act(() => E.closestShow(G));
       else if (r === 'charades' && el > 1500) act(() => E.charadesReady(G));
     } else if (c.state === 'surprise' && el > 3500) act(() => E.continueSurprise(G));
-    else if (c.state === 'reveal' && c.kind !== 'final' && el > (c.kind === 'charades' || c.kind === 'order' ? 7000 : 5000)) act(() => E.nextAfterReveal(G));
+    else if (c.state === 'reveal' && c.kind !== 'final' && el > (c.kind === 'charades' || c.kind === 'order' || c.kind === 'closest' ? 7500 : 5000)) act(() => E.nextAfterReveal(G));
     else if (c.kind === 'speed' && c.state === 'buzz' && el > 15000) act(() => E.revealNow(G));
     else if (c.kind === 'charades' && c.state === 'ready' && el > 20000) act(() => E.charadesStart(G));
     else if (c.kind === 'final' && c.state === 'judge' && el > 2500) act(() => E.finalReveal(G));
@@ -1485,6 +1496,8 @@ function primaryAction() {
   if (G.mode === 'quick') return { label: G.history.length ? '▶ مباراة جديدة' : '▶ ابدأ المباراة', run: () => E.startMatch(G, bank, G.teams.map((x) => x.id)) };
   if (!t.drawDone) return { label: '🎲 ابدأ القرعة', run: () => E.doDraw(G) };
   if (t.drawn < t.drawOrder.length) return G.settings.auto ? null : { label: '🎯 اسحب التالي', run: () => E.drawRevealMore(G, 1) };
+  if (G.screen?.kind === 'awards') return { label: 'التالي ←', run: () => { const sc = G.screen; if (sc.i < sc.list.length - 1) G.screen = { ...sc, i: sc.i + 1 }; else { G.awardsShown = true; G.screen = t.champion ? { kind: 'podium' } : { kind: 'lobby' }; } } };
+  if (t.champion && !G.awardsShown && E.computeAwards(G).length && G.screen?.kind !== 'podium') return { label: '🏅 الجوائز', run: () => (G.screen = { kind: 'awards', i: 0, list: E.computeAwards(G) }) };
   if (t.champion) return G.screen?.kind === 'podium' ? null : { label: '🏆 منصة التتويج', run: () => (G.screen = { kind: 'podium' }) };
   const nx = E.nextTournamentMatch(G);
   return nx ? { label: '▶ ابدأ المباراة التالية', run: () => E.startTournamentMatch(G, bank, nx.id) } : null;
@@ -1708,6 +1721,15 @@ function noMatchCtl() {
   const t = G.tournament;
   const sc = G.screen?.kind;
   let out = '';
+  if (sc === 'awards') {
+    const s = G.screen;
+    const aw = s.list[s.i];
+    out += `<div class="status"><h3>🏅 الجوائز (${ar(s.i + 1)} من ${ar(s.list.length)})</h3>${aw ? `<div>${esc(aw.icon)} <b>${esc(aw.title)}</b>: ${chip(aw.team)}</div><div class="muted" style="font-size:13px">${esc(aw.value)}</div>` : ''}</div><div class="btns">${btn('awardsNext', s.i < s.list.length - 1 ? 'الجائزة التالية ←' : (t?.champion ? '🏆 منصة التتويج' : 'إنهاء'), 'primary big full')}</div>`;
+    return out;
+  }
+  const hasStats = G.stats && E.computeAwards(G).length;
+  out += `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${btn('opening', '🎬 فقرة الافتتاح', 'small ghost')}${hasStats ? btn('awards', '🏅 عرض الجوائز', 'small ghost') : ''}</div>`;
+  if (sc === 'opening') out += `<div class="status"><h3>🎬 الافتتاح شغّال على الشاشة</h3><p class="muted" style="margin:0">ينتهي بعد العد التنازلي، وبعدها ابدأ ${t ? 'القرعة' : 'المباراة'}</p></div>`;
   if (sc === 'result' && G.screen.rec) {
     const rec = G.screen.rec;
     out += `<div class="status"><h3>🏁 انتهت المباراة</h3><div>الفائز: ${chip(rec.winner)}</div></div>`;
@@ -1801,6 +1823,8 @@ function matchCtl(m) {
     main = `<div class="status">${head}<p>باقي ${ar(m.zoom.left)} صور</p></div><div class="btns">${btn('zoomShow', '🔍 اعرض الصورة', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
   } else if (!c && r === 'order') {
     main = `<div class="status">${head}<p>باقي ${ar(m.ord.left)} أسئلة</p></div><div class="btns">${btn('orderShow', '🔢 اعرض سؤال الترتيب', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
+  } else if (!c && r === 'closest') {
+    main = `<div class="status">${head}<p>باقي ${ar(m.cl.left)} أسئلة</p></div><div class="btns">${btn('closestShow', '🧮 اعرض سؤال الأرقام', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
   } else if (!c && r === 'charades') {
     const nextT = m.ch.order[m.ch.ti];
     main = `<div class="status">${head}<p>الدور الجاي: ${chip(nextT)}</p></div><div class="btns">${btn('chReady', '🎭 جهّز الفريق', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
@@ -1810,6 +1834,8 @@ function matchCtl(m) {
     main = speedCtl(m, c, head);
   } else if (c?.kind === 'order') {
     main = orderCtl(m, c, head);
+  } else if (c?.kind === 'closest') {
+    main = closestCtl(m, c, head);
   } else if (c?.state === 'surprise') {
     const s = E.SURPRISES[c.surprise];
     main = `<div class="status">${head}<h3>${s.icon} ${s.name}</h3><p>${s.desc}</p><div>الفريق: ${chip(c.queue[0] || E.turnTeam(m))}</div></div><div class="btns">${btn('contSurprise', 'متابعة ←', 'primary big full')}</div>`;
@@ -1831,6 +1857,17 @@ function charadesCtl(m, c, head) {
     <div class="btns">${btn('chHit', '✓ خمّنوها', 'ok big', '1')}${btn('chHit', `تخطي (${ar(left)})`, 'big', '0')}${btn('revealNow', 'إنهاء دور الفريق', 'ghost full')}</div>`;
 }
 
+function closestCtl(m, c, head) {
+  const q = c.q;
+  const nf = (n) => Number(n).toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+  if (c.state === 'reveal') {
+    const rows = m.teams.map((id) => ({ id, a: c.subs[id]?.a, d: c.subs[id] ? Math.abs(c.subs[id].a - q.answer) : Infinity })).sort((a, b) => a.d - b.d);
+    return `<div class="status">${head}<div class="q-host">${esc(q.text)}</div><div class="ans-host">✅ ${esc(q.answerText)}</div>${rows.map((r) => `<div class="row between" style="margin-top:6px">${chip(r.id)}<span>${r.a != null ? nf(r.a) : '—'}</span><b>${(c.winners || []).includes(r.id) ? '+' + ar(c.pts[r.id]) : ''}</b></div>`).join('')}</div><div class="btns">${btn('next', 'التالي ←', 'primary big full')}</div>`;
+  }
+  return `<div class="status">${head}<div class="q-host">${esc(q.text)}</div><div class="ans-host">✅ ${esc(q.answerText)}</div><div style="margin-top:10px">${hostTimer(c)}</div></div>
+    <div class="status"><h3>التخمينات</h3><p class="muted" style="font-size:13px;margin:0 0 6px">الفرق تكتب من جوالاتها، أو اكتب أنت الرقم اللي قالوه</p>${m.teams.map((id) => `<div class="row" style="margin-top:8px;align-items:center;gap:8px"><div class="grow">${chip(id)}</div>${c.subs[id] ? `<b>${nf(c.subs[id].a)}</b>` : '<span class="muted">…</span>'}<input type="text" inputmode="decimal" id="cl_${id}" placeholder="رقم" style="width:96px">${btn('clset', 'سجّل', 'small ghost', id)}</div>`).join('')}</div>
+    <div class="btns">${btn('revealNow', 'اكشف الجواب واحسب النقاط', 'primary big full')}</div>`;
+}
 function orderCtl(m, c, head) {
   const q = c.q;
   if (c.state === 'reveal') {
@@ -1920,6 +1957,26 @@ function onCtlClick(e) {
   const m = G.match;
   const [x1, x2] = (x || '').split('|');
   if (a === 'undo') return undo();
+  if (a === 'opening') { G.screen = { kind: 'opening', at: Date.now() }; return commit(); }
+  if (a === 'awards') {
+    const list = E.computeAwards(G);
+    if (!list.length) return toast('ما فيه إحصائيات كافية للحين', 'bad');
+    G.screen = { kind: 'awards', i: 0, list };
+    return commit();
+  }
+  if (a === 'awardsNext') {
+    const sc = G.screen;
+    if (sc?.kind !== 'awards') return;
+    if (sc.i < sc.list.length - 1) G.screen = { ...sc, i: sc.i + 1 };
+    else { G.awardsShown = true; G.screen = G.tournament?.champion ? { kind: 'podium' } : { kind: 'lobby' }; }
+    return commit();
+  }
+  if (a === 'clset') {
+    const v = $('#cl_' + b.dataset.x)?.value;
+    if (!E.closestSet(G, b.dataset.x, v)) return toast('اكتب رقم صحيح', 'bad');
+    return commit();
+  }
+  if (a === 'closestShow') { if (!E.closestShow(G)) return; return commit(); }
   if (a === 'fixRes') return correctionSheet();
   if (a === 'fixAns') return fixAnswer();
   switch (a) {
