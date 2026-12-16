@@ -19,6 +19,7 @@ export async function teamApp(root, code, teamId) {
   let pickedLocal = {}; // qid -> answer index chosen locally
   let buzzedLocal = null;
   let offset = 0;
+  let bestLease = 0;
 
   root.innerHTML = `<div class="center-msg"><div class="spinner"></div><p>جاري الاتصال...</p></div>`;
   try {
@@ -38,8 +39,12 @@ export async function teamApp(root, code, teamId) {
   const send = (type, extra = {}) => room?.send('ev', { type, team: teamId, ...extra });
   room = joinRoom(code, (event, payload) => {
     if (event !== 'st' || !payload) return;
-    if (payload.seq < lastSeq && payload.seq !== 0) return;
-    const changed = payload.seq !== lastSeq;
+    const ls = payload.lease || 0;
+    if (ls && ls < bestLease) return; // من جهاز تحكم قديم
+    const newer = ls > bestLease;
+    if (newer) bestLease = ls;
+    if (!newer && payload.seq < lastSeq && payload.seq !== 0) return;
+    const changed = payload.seq !== lastSeq || newer;
     lastSeq = payload.seq;
     p = payload;
     offset = Date.now() - payload.now;

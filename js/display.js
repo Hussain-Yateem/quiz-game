@@ -45,7 +45,7 @@ export function createStage(stage, { sounds = true } = {}) {
     apply(np) {
       if (!np) return false;
       offset = Date.now() - np.now;
-      const changed = np.seq !== p?.seq;
+      const changed = np.seq !== p?.seq || (np.hid && np.hid !== p?.hid);
       prev = p;
       p = np;
       if (changed) {
@@ -83,9 +83,14 @@ export async function displayApp(root, code) {
     try { navigator.wakeLock?.request('screen'); } catch {}
   };
   const st = createStage(stage);
+  let bestLease = 0;
   const apply = (np) => {
     if (!np) return;
-    if (st.state && np.seq < st.state.seq && np.seq !== 0) return;
+    const ls = np.lease || 0;
+    if (ls && ls < bestLease) return; // من جهاز تحكم قديم
+    const newer = ls > bestLease;
+    if (newer) bestLease = ls;
+    if (!newer && st.state && np.seq < st.state.seq && np.seq !== 0) return;
     applyTheme(np.settings?.theme || 'dark');
     setSound(np.settings?.sounds !== false);
     st.apply(np);

@@ -1017,6 +1017,13 @@ let room = null;
 let connected = false;
 let showPreview = localStorage.getItem('qg_preview') !== '0';
 let lastBroadcast = 0;
+// جهاز تحكم واحد فقط: لو انفتحت المسابقة في جهازين، واحد يتحكم والثاني يتفرج
+const HID = Math.random().toString(36).slice(2, 10);
+let lease = 0; // وقت استلام التحكم
+let passive = true; // يبدأ متفرج لين يتأكد ما في جهاز ثاني
+let probing = true;
+let peer = null; // آخر حالة وصلت من جهاز التحكم الثاني
+let claiming = false;
 
 async function gameView(code, openLinks) {
   shell('...', '<div class="spinner"></div>', { back: () => go('') });
@@ -1038,8 +1045,17 @@ async function gameView(code, openLinks) {
     connected = s === 'SUBSCRIBED';
     const dot = $('#connDot');
     if (dot) dot.classList.toggle('on', connected);
-    if (connected) broadcast(true);
+    if (connected) {
+      if (probing) room.send('ev', { type: 'who' });
+      else broadcast(true);
+    }
   });
+  // ننتظر شوي نشوف إذا في جهاز تحكم ثاني شغال
+  setTimeout(() => {
+    probing = false;
+    if (!peer) becomeActive(false);
+    else renderCtl();
+  }, 3000);
   root.innerHTML = `
   <div class="topbar"><div class="in"><button class="btn small ghost" id="backBtn">→</button><span class="conn" id="connDot"></span><h1>${esc(G.title)}</h1><span class="code" dir="ltr">${code}</span><button class="theme-btn" id="themeBtn">${themeIcon()}</button></div></div>
   <div class="app">
@@ -1068,7 +1084,75 @@ async function gameView(code, openLinks) {
   if (openLinks) linksSheet();
 }
 
+function becomeActive(bump) {
+  passive = false;
+  lease = Date.now();
+  if (bump) G.seq = Math.max(G.seq, peer?.seq || 0) + 1;
+  peer = null;
+  G.online = G.online || {};
+  if (fullStage) fullStage.apply(E.publicState(G));
+  updateFsAction();
+  broadcast(true);
+  renderCtl();
+}
+
+async function goPassive(p) {
+  if (passive) return;
+  passive = true;
+  peer = p || peer;
+  try { await saveRemote.flush(); } catch {}
+  updateFsAction();
+  renderCtl();
+}
+
+// طلب التحكم من الجهاز الثاني
+function claimControl() {
+  if (claiming) return;
+  claiming = true;
+  renderCtl();
+  room.send('ev', { type: 'handover', hid: HID });
+  setTimeout(finishClaim, 4000);
+}
+async function finishClaim() {
+  if (!claiming) return;
+  claiming = false;
+  try {
+    const remote = await rpc('qg_game_host', { p_token: token, p_code: G.code });
+    if (remote) G = remote;
+  } catch {}
+  becomeActive(true);
+  saveRemote();
+  toast('صار التحكم من هذا الجهاز ✓', 'ok');
+}
+
+function onPeerState(p) {
+  if (!p || !p.hid || p.hid === HID) return;
+  if (passive) {
+    const first = !peer;
+    if (!peer || (p.lease || 0) > (peer.lease || 0) || p.seq >= peer.seq) peer = p;
+    if (fullStage) fullStage.apply(peer);
+    const ps = $('#pstage');
+    if (ps && showPreview) { ps.innerHTML = renderStage(peer); fitPreview(); }
+    if (first) renderCtl();
+    return;
+  }
+  // جهازين يتحكمون بنفس الوقت: اللي استلم التحكم آخر واحد يكمل
+  if ((p.lease || 0) > lease || ((p.lease || 0) === lease && p.hid > HID)) goPassive(p);
+  else broadcast(true);
+}
+
+function passiveCtl() {
+  if (probing) return '<div class="card center-msg" style="min-height:160px"><div class="spinner"></div><p class="muted">جاري الاتصال...</p></div>';
+  return `<div class="card stack" style="text-align:center">
+    <div style="font-size:44px">📱</div>
+    <h3 style="margin:0">المسابقة مفتوحة للتحكم في جهاز ثاني</h3>
+    <p class="muted" style="margin:0">عشان ما تتلخبط الشاشات، جهاز واحد بس يتحكم. هذا الجهاز الحين يعرض فقط، وتقدر تفتح منه الشاشة الكاملة على التلفزيون.</p>
+    <button class="btn primary wide" data-a="claim" ${claiming ? 'disabled' : ''}>${claiming ? 'جاري نقل التحكم...' : '🎮 خلّ التحكم من هذا الجهاز'}</button>
+  </div>`;
+}
+
 function commit() {
+  if (passive) return;
   G.seq++;
   if (fullStage) { fullStage.apply(E.publicState(G)); updateFsAction(); }
   try { localStorage.setItem('qg_game_' + G.code, JSON.stringify(G)); } catch {}
@@ -1078,11 +1162,11 @@ function commit() {
 }
 
 function broadcast(force) {
-  if (!room) return;
+  if (!room || passive) return;
   const now = Date.now();
   if (!force && now - lastBroadcast < 400) return;
   lastBroadcast = now;
-  room.send('st', E.publicState(G));
+  room.send('st', { ...E.publicState(G), hid: HID, lease });
 }
 
 const saveRemote = debounce(async () => {
@@ -1094,7 +1178,21 @@ const saveRemote = debounce(async () => {
 }, 1500);
 
 function onRoom(event, p) {
+  if (event === 'st') return onPeerState(p);
   if (event !== 'ev' || !p) return;
+  if (p.type === 'handover') {
+    if (!passive && p.hid !== HID) {
+      goPassive().then(() => room.send('ev', { type: 'released', to: p.hid }));
+      toast('انتقل التحكم لجهاز ثاني', 'ok');
+    }
+    return;
+  }
+  if (p.type === 'released') {
+    if (claiming && p.to === HID) finishClaim();
+    return;
+  }
+  if (passive) return;
+  if (p.type === 'who') return broadcast(true);
   const t = p.team;
   if (t && G.teams.some((x) => x.id === t)) G.online[t] = Date.now();
   let changed = false;
@@ -1147,6 +1245,12 @@ function updateOnline() {
 let lastSpinPhase = '';
 function loop() {
   if (!G) return;
+  if (passive) {
+    if (fullStage) fullStage.tick(onTickSound);
+    const ps = $('#pstage');
+    if (ps && showPreview) tickTimers(ps, peer ? Date.now() - peer.now : 0);
+    return;
+  }
   if (!apPaused && E.onTimeout(G)) commit();
   if (G.settings.auto && !apPaused) autopilot();
   const ctl = $('#ctl');
@@ -1253,15 +1357,16 @@ function openFullStage() {
   fit();
   addEventListener('resize', fit);
   fullStage = createStage(stage);
-  fullStage.apply(E.publicState(G));
+  fullStage.apply(passive ? peer || E.publicState(G) : E.publicState(G));
   updateFsAction();
   document.documentElement.requestFullscreen?.().catch(() => {});
   wrap.onclick = (e) => {
     const b = e.target.closest('[data-fs]');
     const a = e.target.closest('[data-fsa]');
-    if (a) { const pa = primaryAction(); if (pa) { pa.run(); commit(); } return; }
+    if (a && !passive) { const pa = primaryAction(); if (pa) { pa.run(); commit(); } return; }
     if (!b) return;
     const k = b.dataset.fs;
+    if (passive && (k === 'pause' || k === 'skip')) return;
     if (k === 'exit') {
       fullStage = null;
       wrap.remove();
@@ -1284,7 +1389,7 @@ function openFullStage() {
 function updateFsAction() {
   const box = $('#fsAction');
   if (!box) return;
-  const pa = primaryAction();
+  const pa = passive ? null : primaryAction();
   box.innerHTML = pa ? `<button class="btn primary big" data-fsa style="min-width:320px">${pa.label}</button>` : '';
 }
 
@@ -1313,6 +1418,7 @@ function questionHost(c) {
 function renderCtl() {
   const ctl = $('#ctl');
   if (!ctl || !G) return;
+  if (passive) { ctl.innerHTML = passiveCtl(); return; }
   const m = G.match;
   let html = '';
   if (!m) html = noMatchCtl();
@@ -1551,6 +1657,8 @@ function onCtlClick(e) {
   const b = e.target.closest('[data-a]');
   if (!b) return;
   const a = b.dataset.a;
+  if (a === 'claim') return claimControl();
+  if (passive) return;
   const x = b.dataset.x;
   const m = G.match;
   const [x1, x2] = (x || '').split('|');
