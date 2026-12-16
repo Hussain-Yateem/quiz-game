@@ -2,6 +2,7 @@
 import { esc, ar } from './util.js';
 import { wheelSegsFrom, wheelResText } from './wheel.js';
 import { qrSvg } from './qr.js';
+import { POLL_GROUPS } from './polls.js';
 import { ROUND_NAMES, ROUND_DESC, ROUND_ICONS, SURPRISES, LIFELINES, FORMATS, standings, koRoundName, ranking, needsTiebreak, zoomPoints } from './engine.js';
 
 const LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
@@ -19,7 +20,7 @@ export function viewKey(p) {
     const c = m.cur;
     return ['m', m.ri, m.stage, c?.kind, c?.cell?.join('-'), c?.q?.id, c?.state === 'surprise' ? 's' : '', c?.kind === 'charades' ? c.team + c.state : '', m.spin ? m.spin.at : ''].join('|');
   }
-  return s + '|' + (p.screen?.rec?.id || '') + '|' + (p.screen?.i ?? '') + '|' + (p.screen?.at ?? '');
+  return s + '|' + (p.screen?.rec?.id || '') + '|' + (p.screen?.i ?? '') + '|' + (p.screen?.at ?? '') + '|' + (s === 'poll' ? (p.poll?.run || '') + (p.poll?.state || '') + (p.poll?.correct ?? '') : '');
 }
 
 export function renderStage(p) {
@@ -34,6 +35,8 @@ export function renderStage(p) {
   else if (k === 'podium') body = podium(p);
   else if (k === 'opening') body = opening(p);
   else if (k === 'awards') body = awards(p);
+  else if (k === 'poll' && p.poll) body = pollView(p);
+  else if (k === 'hall') body = hallView(p);
   else if (k === 'match' && p.match) body = matchView(p);
   else body = lobby(p);
   return `<div class="stage-inner k-${k}">${body}</div>`;
@@ -448,6 +451,38 @@ function awards(p) {
     </div>
     <div class="aw-dots">${list.map((_, i) => `<i class="${i === (sc.i || 0) ? 'on' : i < (sc.i || 0) ? 'done' : ''}"></i>`).join('')}</div>
   </div>`;
+}
+
+// ---------- سؤال الجمهور / الشباب ----------
+function pollView(p) {
+  const q = p.poll;
+  const gr = POLL_GROUPS[q.group] || POLL_GROUPS.aud;
+  const url = location.origin + location.pathname + '?v=' + p.code;
+  const rev = q.state === 'revealed';
+  const max = rev ? Math.max(1, ...q.counts) : 1;
+  const lab = (i) => (q.teams ? chip(p, q.teams[i]) : `<span>${esc(q.options[i])}</span>`);
+  const opts = q.options.map((_, i) => {
+    if (!rev) return `<div class="pv-opt stg-i" style="animation-delay:${0.15 + i * 0.12}s"><b>${LETTERS[i] || ar(i + 1)}</b>${lab(i)}</div>`;
+    const pct = q.total ? Math.round((q.counts[i] / q.total) * 100) : 0;
+    const ok = q.correct === i;
+    return `<div class="pv-bar ${ok ? 'ok' : ''} ${q.correct != null && !ok ? 'dim' : ''}"><div class="fill" style="--w:${(q.counts[i] / max) * 100}%"></div><div class="lbl">${ok ? '✅ ' : ''}${lab(i)}</div><div class="num">${ar(q.counts[i])} <small>(${ar(pct)}٪)</small></div></div>`;
+  }).join('');
+  const side = q.state === 'open'
+    ? `<div class="pv-qr">${qrSvg(url, { size: 300 })}</div><div class="pv-scan">📱 امسح وصوّت من جوالك</div><div class="pv-total">عدد الأصوات: <b>${ar(q.total)}</b></div>`
+    : rev
+      ? `<div class="pv-total big">${ar(q.total)}<small>صوت</small></div>${q.correct != null ? `<div class="pv-win"><div class="h">🎉 جاوبوا صح (${ar(q.winners?.length || 0)})</div><div class="names">${(q.winners || []).slice(0, 24).map((n) => `<span>${esc(n)}</span>`).join('') || '<span class="muted">ما أحد كتب اسمه</span>'}${(q.winners || []).length > 24 ? `<span>و${ar(q.winners.length - 24)} غيرهم</span>` : ''}</div></div>` : ''}`
+      : `<div class="pv-lock">🔒</div><div class="pv-scan">انقفل التصويت</div><div class="pv-total">عدد الأصوات: <b>${ar(q.total)}</b></div>`;
+  return `<div class="pollv">
+    <div class="pv-main A"><div class="pv-head">${gr.icon} ${gr.name}</div><div class="pv-q">${esc(q.text)}</div><div class="pv-opts ${rev ? 'rev' : ''}">${opts}</div></div>
+    <div class="pv-side A">${side}</div>
+  </div>`;
+}
+
+// ---------- لوحة الشرف ----------
+function hallView(p) {
+  const list = p.screen.list || [];
+  return `<div class="hall"><div class="hall-head">🏆 لوحة الشرف</div>
+    <div class="hall-list stg">${list.length ? list.map((x, i) => `<div class="hall-row" style="--c:${x.color || 'var(--gold)'}"><div class="hr-rank">${i === 0 ? '👑' : '🏆'}</div><div class="hr-main"><div class="hr-team">${esc(x.icon || '')} ${esc(x.name)}</div><div class="hr-t">${esc(x.title)}</div></div><div class="hr-date">${esc(x.date || '')}</div></div>`).join('') : '<div class="muted" style="font-size:30px;text-align:center">ما فيه بطولات منتهية للحين</div>'}</div></div>`;
 }
 
 function scorebar(p, m) {

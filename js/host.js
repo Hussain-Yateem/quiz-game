@@ -10,6 +10,7 @@ import { toggleTheme, themeIcon, applyTheme, getTheme } from './fx.js';
 import { WHEEL_TYPES, defaultWheel, wheelSegsFrom, wheelResText } from './wheel.js';
 import { wheelSvg } from './render.js';
 import { qrSvg } from './qr.js';
+import * as P from './polls.js';
 
 const LS_TOKEN = 'qg_token';
 const LS_USER = 'qg_user';
@@ -1046,6 +1047,7 @@ function settingsForm(s, opts = {}) {
   return `<h3 style="margin:0 0 6px">طريقة اللعب</h3>
     <div class="seg" data-seg="auto"><button data-v="0" class="${!s.auto ? 'on' : ''}">🎙️ بمقدّم</button><button data-v="1" class="${s.auto ? 'on' : ''}">🤖 تلقائي بدون مقدّم</button></div>
     <p class="muted" style="font-size:13px;margin:8px 0 0">${s.auto ? 'كل شي يمشي لحاله: الفرق تختار وتجاوب من جوالاتها، والتصحيح تلقائي. الأسئلة المفتوحة ما تنستخدم في هالوضع.' : 'المقدّم يتحكم بكل خطوة من جواله أو اللابتوب.'}</p>
+    ${s.auto ? sw('autoAwards', '🏅 اعرض الجوائز تلقائياً قبل التتويج') : ''}
     <label class="f">مظهر شاشة العرض</label>
     <div class="seg" data-seg="theme"><button data-v="dark" class="${s.theme !== 'light' ? 'on' : ''}">🌙 داكن</button><button data-v="light" class="${s.theme === 'light' ? 'on' : ''}">☀️ فاتح</button></div>
     ${opts.tournament ? '' : `    <h3 style="margin:22px 0 6px">الجولات</h3>
@@ -1362,6 +1364,10 @@ function onRoom(event, p) {
   }
   if (passive) return;
   if (p.type === 'who') return broadcast(true);
+  if (p.type === 'vote') {
+    if (P.vote(G, p.run, p.vid, p.o, p.n)) commit({ noUndo: true });
+    return;
+  }
   const t = p.team;
   if (t && G.teams.some((x) => x.id === t)) G.online[t] = Date.now();
   let changed = false;
@@ -1455,7 +1461,7 @@ function autopilot() {
     if (sk === 'draw' && t && t.drawn < t.drawOrder.length && el > 1300) act(() => E.drawRevealMore(G, 1));
     else if (sk === 'draw' && t && t.drawn >= t.drawOrder.length && el > 4500) act(() => (G.screen = { kind: t.format === 'league' ? 'standings' : 'bracket' }));
     else if (sk === 'result' && t && el > 7000) act(() => {
-      const aw = t.champion && !G.awardsShown ? E.computeAwards(G) : [];
+      const aw = t.champion && !G.awardsShown && G.settings.autoAwards ? E.computeAwards(G) : [];
       G.screen = aw.length ? { kind: 'awards', i: 0, list: aw } : { kind: t.champion ? 'podium' : t.format === 'league' ? 'standings' : 'bracket' };
     });
     else if (sk === 'awards' && el > 6500) act(() => {
@@ -1497,7 +1503,6 @@ function primaryAction() {
   if (!t.drawDone) return { label: '🎲 ابدأ القرعة', run: () => E.doDraw(G) };
   if (t.drawn < t.drawOrder.length) return G.settings.auto ? null : { label: '🎯 اسحب التالي', run: () => E.drawRevealMore(G, 1) };
   if (G.screen?.kind === 'awards') return { label: 'التالي ←', run: () => { const sc = G.screen; if (sc.i < sc.list.length - 1) G.screen = { ...sc, i: sc.i + 1 }; else { G.awardsShown = true; G.screen = t.champion ? { kind: 'podium' } : { kind: 'lobby' }; } } };
-  if (t.champion && !G.awardsShown && E.computeAwards(G).length && G.screen?.kind !== 'podium') return { label: '🏅 الجوائز', run: () => (G.screen = { kind: 'awards', i: 0, list: E.computeAwards(G) }) };
   if (t.champion) return G.screen?.kind === 'podium' ? null : { label: '🏆 منصة التتويج', run: () => (G.screen = { kind: 'podium' }) };
   const nx = E.nextTournamentMatch(G);
   return nx ? { label: '▶ ابدأ المباراة التالية', run: () => E.startTournamentMatch(G, bank, nx.id) } : null;
@@ -1630,8 +1635,128 @@ function toolsRow() {
   const fixable = G.match ? E.correctable(G).length : 0;
   const live = c && c.base && (c.state === 'reveal' || c.revealed);
   const qok = c?.q?.id && findBankQ(c.q.id);
-  if (!undoStack.length && !fixable && !qok) return '';
-  return `<div class="row ctl-tools" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${btn('undo', '↩️ تراجع', 'small ghost' + (undoStack.length ? '' : ' dim'))}${fixable ? btn('fixRes', '✏️ تصحيح النتيجة', live ? 'small' : 'small ghost') : ''}${qok ? btn('fixAns', '❓ الجواب غلط؟', 'small ghost') : ''}</div>`;
+  return `${pollCtl()}<div class="row ctl-tools" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${undoStack.length ? btn('undo', '↩️ تراجع', 'small ghost') : ''}${fixable ? btn('fixRes', '✏️ تصحيح النتيجة', live ? 'small' : 'small ghost') : ''}${qok ? btn('fixAns', '❓ الجواب غلط؟', 'small ghost') : ''}${btn('polls', '📣 الجمهور والشباب', 'small ghost')}</div>`;
+}
+function pollCtl() {
+  if (G.screen?.kind !== 'poll') return '';
+  const r = P.runById(G, G.screen.run);
+  if (!r) return '';
+  const gr = P.POLL_GROUPS[r.group];
+  const n = Object.keys(r.votes).length;
+  const ans = r.kind === 'predict' ? P.predictAnswer(G, r) : r.correct;
+  const st = { open: '🟢 التصويت مفتوح', closed: '🔒 انقفل التصويت', revealed: '📊 النتيجة على الشاشة' }[r.state];
+  return `<div class="status" style="border-color:var(--gold)"><h3>${gr.icon} ${gr.name} على الشاشة</h3><div class="q-host" style="font-size:16px">${esc(r.text)}</div><div class="muted" style="margin-top:4px">${st}، ${ar(n)} صوت</div>
+    <div class="btns" style="margin-top:10px">${r.state === 'open' ? btn('pollClose', '🔒 اقفل التصويت', 'primary full') : ''}${r.state !== 'revealed' ? btn('pollReveal', '📊 اكشف النتيجة', r.state === 'open' ? 'full' : 'primary full') : ''}${r.state === 'revealed' && r.kind === 'predict' && r.correct == null && ans != null ? btn('pollReveal', '🏁 اكشف مين توقع صح', 'primary full') : ''}${r.state === 'revealed' && r.kind === 'predict' && ans == null ? '<p class="muted" style="font-size:13px;margin:0">بعد ما تخلص المباراة، افتح السؤال من «الجمهور والشباب» واكشف مين توقع صح</p>' : ''}${r.state !== 'open' ? btn('pollReopen', '🔓 افتح التصويت مرة ثانية', 'ghost full') : ''}${btn('pollBack', G.match ? '↩️ رجوع للمباراة' : '↩️ رجوع للشاشة السابقة', 'ghost full')}</div></div>`;
+}
+
+// ---------- سؤال الجمهور والشباب ----------
+function pollsSheet() {
+  let tab = 'aud';
+  let editing = null; // null | 'new' | id
+  let draft = null;
+  sheet('', (el, close) => {
+    const draw = () => {
+      const list = (G.polls || []).filter((q) => q.group === tab);
+      const runsOf = (id) => (G.pollRuns || []).filter((r) => r.pid === id);
+      let html = `<h2>📣 الأسئلة الجانبية</h2><p class="muted" style="font-size:13px;margin-top:0">جهّز أسئلتك من الحين، وأطلق أي واحد وقت ما تبي. الحضور يصوّتون بمسح الرمز اللي يطلع على التلفزيون.</p>
+        <div class="seg" id="pgTabs">${Object.entries(P.POLL_GROUPS).map(([k, v]) => `<button data-g="${k}" class="${tab === k ? 'on' : ''}">${v.icon} ${v.name}</button>`).join('')}</div>`;
+      if (editing) {
+        const d = draft;
+        html += `<div class="card stack" style="margin-top:12px">
+          <div class="seg" id="pkSeg"><button data-k="custom" class="${d.kind === 'custom' ? 'on' : ''}">✍️ سؤال من عندك</button><button data-k="predict" class="${d.kind === 'predict' ? 'on' : ''}">🔮 توقّع الفائز</button></div>
+          ${d.kind === 'predict'
+            ? `<label class="f">السؤال</label><input type="text" id="pt" value="${esc(d.text)}"><label class="f">الخيارات</label><div class="seg" id="psSeg"><button data-s="match" class="${d.scope !== 'champion' ? 'on' : ''}">فرق المباراة الحالية أو الجاية</button><button data-s="champion" class="${d.scope === 'champion' ? 'on' : ''}">كل الفرق (بطل البطولة)</button></div><p class="muted" style="font-size:13px;margin:0">الخيارات تنحط لحالها وقت ما تطلقه، وبعد المباراة تكشف مين توقع صح</p>`
+            : `<label class="f">السؤال</label><input type="text" id="pt" value="${esc(d.text)}" placeholder="مثلاً: مين أكثر واحد بيصرخ اليوم؟">
+              <label class="f">الخيارات (اختر الصحيح إذا فيه جواب صحيح)</label>
+              ${d.options.map((o, i) => `<div class="choice-edit"><input type="radio" name="pc" value="${i}" ${d.correct === i ? 'checked' : ''}><input type="text" data-po="${i}" value="${esc(o)}" placeholder="الخيار ${ar(i + 1)}">${d.options.length > 2 ? `<button class="btn small ghost" data-prm="${i}">✕</button>` : ''}</div>`).join('')}
+              <div class="row" style="gap:8px">${d.options.length < 6 ? '<button class="btn small ghost" id="paddo">➕ خيار</button>' : ''}<label class="row" style="gap:6px;align-items:center;font-size:14px"><input type="radio" name="pc" value="-1" ${d.correct == null ? 'checked' : ''}> بدون جواب صحيح (رأي)</label></div>`}
+          <div class="row"><button class="btn primary grow" id="psave">حفظ</button><button class="btn ghost" id="pcancel">إلغاء</button></div></div>`;
+      } else {
+        html += `<div class="stack" style="margin-top:12px;gap:10px">${list.length ? list.map((q) => {
+          const runs = runsOf(q.id);
+          const last = runs[runs.length - 1];
+          const ans = last && last.kind === 'predict' ? P.predictAnswer(G, last) : null;
+          return `<div class="card" style="padding:12px"><div style="font-weight:700">${q.kind === 'predict' ? '🔮 ' : ''}${esc(q.text)}</div>
+            <div class="muted" style="font-size:13px;margin:4px 0 8px">${q.kind === 'predict' ? (q.scope === 'champion' ? 'توقّع بطل البطولة' : 'توقّع فائز المباراة') : `${ar(q.options.length)} خيارات${q.correct != null ? '، فيه جواب صحيح' : ''}`}${runs.length ? `، انسأل ${ar(runs.length)} مرة، آخر مرة ${ar(Object.keys(last.votes).length)} صوت` : ''}</div>
+            <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn small primary" data-plaunch="${q.id}">▶️ ${runs.length ? 'اسأله مرة ثانية' : 'اعرضه الحين'}</button>${last ? `<button class="btn small" data-pshow="${last.run}">${ans != null && last.correct == null ? '🏁 اكشف مين توقع صح' : '📊 آخر نتيجة'}</button>` : ''}<button class="btn small ghost" data-pedit="${q.id}">✏️</button><button class="btn small ghost" data-pdel="${q.id}">🗑</button></div></div>`;
+        }).join('') : '<p class="muted" style="text-align:center">ما فيه أسئلة للحين</p>'}</div>
+        <button class="btn wide" style="margin-top:12px" id="pnew">➕ سؤال جديد</button>
+        <div class="card row" style="margin-top:14px;gap:12px;align-items:center"><div class="qr-mini">${qrSvg(base() + '?v=' + G.code, { size: 132 })}</div><div class="grow" style="min-width:0"><b>رابط التصويت</b><div class="url" style="font-size:12px;word-break:break-all">${esc(base() + '?v=' + G.code)}</div><button class="btn small ghost" data-copy="${esc(base() + '?v=' + G.code)}" style="margin-top:6px">📋 نسخ</button></div></div>
+        <button class="btn ghost wide" style="margin-top:12px" id="pclose">إغلاق</button>`;
+      }
+      el.innerHTML = html;
+    };
+    const syncDraft = () => {
+      if (!draft) return;
+      const t = $('#pt', el);
+      if (t) draft.text = t.value;
+      $$('[data-po]', el).forEach((i) => (draft.options[Number(i.dataset.po)] = i.value));
+      const r = $('input[name=pc]:checked', el);
+      if (r) draft.correct = Number(r.value) >= 0 ? Number(r.value) : null;
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.dataset.copy) return copyText(b.dataset.copy);
+      if (b.closest('#pgTabs')) { syncDraft(); tab = b.dataset.g; if (draft) draft.group = tab; return draw(); }
+      if (b.closest('#pkSeg')) { syncDraft(); draft.kind = b.dataset.k; if (draft.kind === 'predict' && !draft.text) draft.text = 'مين بيفوز؟'; return draw(); }
+      if (b.closest('#psSeg')) { syncDraft(); draft.scope = b.dataset.s; draft.text = draft.scope === 'champion' ? 'مين بيكون بطل البطولة؟' : 'مين بيفوز بهالمباراة؟'; return draw(); }
+      if (b.id === 'pnew') { editing = 'new'; draft = { group: tab, kind: 'custom', text: '', options: ['', ''], correct: null, scope: 'match' }; return draw(); }
+      if (b.dataset.pedit) { const q = G.polls.find((x) => x.id === b.dataset.pedit); editing = q.id; draft = clone(q); if (!draft.options.length) draft.options = ['', '']; return draw(); }
+      if (b.id === 'paddo') { syncDraft(); draft.options.push(''); return draw(); }
+      if (b.dataset.prm != null) { syncDraft(); const i = Number(b.dataset.prm); draft.options.splice(i, 1); if (draft.correct === i) draft.correct = null; else if (draft.correct > i) draft.correct--; return draw(); }
+      if (b.id === 'pcancel') { editing = null; draft = null; return draw(); }
+      if (b.id === 'psave') {
+        syncDraft();
+        draft.text = draft.text.trim();
+        if (!draft.text) return toast('اكتب السؤال', 'bad');
+        if (draft.kind === 'custom') {
+          draft.options = draft.options.map((o) => o.trim());
+          if (draft.options.some((o) => !o)) return toast('عبّئ كل الخيارات أو احذف الفاضي', 'bad');
+        } else { draft.options = []; draft.correct = null; }
+        if (editing === 'new') P.addPoll(G, draft);
+        else P.updatePoll(G, editing, { kind: draft.kind, text: draft.text, options: draft.options, correct: draft.correct, scope: draft.scope });
+        editing = null;
+        draft = null;
+        commit({ noUndo: true });
+        return draw();
+      }
+      if (b.dataset.pdel) { if (!confirm('حذف السؤال؟')) return; P.deletePoll(G, b.dataset.pdel); commit({ noUndo: true }); return draw(); }
+      if (b.dataset.plaunch) { if (passive) return; P.launchPoll(G, b.dataset.plaunch); close(); return commit(); }
+      if (b.dataset.pshow) {
+        if (passive) return;
+        P.showRun(G, b.dataset.pshow);
+        const r = P.runById(G, b.dataset.pshow);
+        if (r.kind === 'predict' && P.predictAnswer(G, r) != null) P.setPollState(G, r.run, 'revealed');
+        close();
+        return commit();
+      }
+      if (b.id === 'pclose') close();
+    };
+  });
+}
+
+// ---------- لوحة الشرف والشهادات ----------
+async function showHall() {
+  let list = [];
+  try { list = await rpc('qg_game_list', { p_token: token }); } catch { return toast('ما قدرنا نجيب البطولات', 'bad'); }
+  const champs = list.filter((g) => g.champ).map((g) => ({ name: g.champ.name, icon: g.champ.icon, color: g.champ.color, title: g.title, date: fmtDate(g.updated_at) }));
+  if (G.tournament?.champion && !list.some((g) => g.code === G.code && g.champ)) {
+    const c = T(G.tournament.champion);
+    champs.unshift({ name: c.name, icon: c.icon, color: c.color, title: G.title, date: fmtDate(new Date().toISOString()) });
+  }
+  G.screen = { kind: 'hall', list: champs.slice(0, 8) };
+  commit();
+}
+function certSheet() {
+  const t = G.tournament;
+  const places = t?.podium?.length ? t.podium.slice(0, 3) : G.history.length ? [G.history[G.history.length - 1].winner] : [];
+  if (!places.length) return toast('ما فيه فائز للحين', 'bad');
+  const medals = ['🥇 المركز الأول', '🥈 المركز الثاني', '🥉 المركز الثالث'];
+  sheet(`<h2>📜 شهادات الفائزين</h2><p class="muted" style="font-size:13px;margin-top:0">تنفتح الشهادة في صفحة جديدة، ومنها تطبعها أو تحفظها كملف</p>
+    ${places.map((id, i) => `<a class="btn wide" style="margin-bottom:8px" target="_blank" href="${base()}?cert=${G.code}&p=${i + 1}">${medals[i]}: ${esc(T(id).icon)} ${esc(T(id).name)}</a>`).join('')}
+    <button class="btn ghost wide" data-close>إغلاق</button>`, (el, close) => { el.onclick = (e) => e.target.closest('[data-close]') && close(); });
 }
 
 // ---------- تصحيح النتيجة ----------
@@ -1728,7 +1853,8 @@ function noMatchCtl() {
     return out;
   }
   const hasStats = G.stats && E.computeAwards(G).length;
-  out += `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${btn('opening', '🎬 فقرة الافتتاح', 'small ghost')}${hasStats ? btn('awards', '🏅 عرض الجوائز', 'small ghost') : ''}</div>`;
+  const hasWinner = t?.champion || (G.mode === 'quick' && G.history.length);
+  out += `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${btn('opening', '🎬 فقرة الافتتاح', 'small ghost')}${hasStats ? btn('awards', '🏅 عرض الجوائز', 'small ghost') : ''}${btn('hall', '🏆 لوحة الشرف', 'small ghost')}${hasWinner ? btn('certs', '📜 الشهادات', 'small ghost') : ''}</div>`;
   if (sc === 'opening') out += `<div class="status"><h3>🎬 الافتتاح شغّال على الشاشة</h3><p class="muted" style="margin:0">ينتهي بعد العد التنازلي، وبعدها ابدأ ${t ? 'القرعة' : 'المباراة'}</p></div>`;
   if (sc === 'result' && G.screen.rec) {
     const rec = G.screen.rec;
@@ -1957,6 +2083,13 @@ function onCtlClick(e) {
   const m = G.match;
   const [x1, x2] = (x || '').split('|');
   if (a === 'undo') return undo();
+  if (a === 'polls') return pollsSheet();
+  if (a === 'pollClose') { P.setPollState(G, G.screen.run, 'closed'); return commit(); }
+  if (a === 'pollReveal') { P.setPollState(G, G.screen.run, 'revealed'); return commit(); }
+  if (a === 'pollReopen') { P.setPollState(G, G.screen.run, 'open'); return commit(); }
+  if (a === 'pollBack') { P.pollBack(G); return commit(); }
+  if (a === 'hall') return showHall();
+  if (a === 'certs') return certSheet();
   if (a === 'opening') { G.screen = { kind: 'opening', at: Date.now() }; return commit(); }
   if (a === 'awards') {
     const list = E.computeAwards(G);

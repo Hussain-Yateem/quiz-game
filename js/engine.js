@@ -2,6 +2,7 @@
 import { uid, shuffle, clone, rand } from './util.js';
 import { FLAGS, flagUrl, WORDS, NUMS } from './questions.js';
 import { wheelSegsFrom, defaultWheel } from './wheel.js';
+import { pollPublic } from './polls.js';
 
 // الإعدادات الفعّالة: إعدادات المرحلة الحالية في البطولة إذا وُجدت
 export const S = (g) => (g.match && g.match.cfg) || g.settings;
@@ -1180,6 +1181,7 @@ export function publicState(g) {
       wheelCfg: S(g).wheelCfg || null,
     },
     match: null,
+    poll: pollPublic(g),
   };
   const m = g.match;
   if (m) {

@@ -166,7 +166,7 @@ const mockRpc = {
   },
   qg_game_list(d, { p_token }) {
     const h = mHost(d, p_token);
-    return Object.values(d.games).filter((g) => g.host === h.id).sort((a, b) => b.updated.localeCompare(a.updated)).map((g) => ({ code: g.code, title: g.title, updated_at: g.updated, mode: g.hostState?.mode }));
+    return Object.values(d.games).filter((g) => g.host === h.id).sort((a, b) => b.updated.localeCompare(a.updated)).map((g) => { const hs = g.hostState || {}; const ch = hs.tournament?.champion && (hs.teams || []).find((t) => t.id === hs.tournament.champion); return { code: g.code, title: g.title, updated_at: g.updated, mode: hs.mode, champ: ch ? { name: ch.name, icon: ch.icon, color: ch.color } : null, teams: (hs.teams || []).length }; });
   },
   qg_game_host(d, { p_token, p_code }) { const h = mHost(d, p_token); const g = d.games[p_code]; return g && g.host === h.id ? g.hostState : null; },
   qg_game_delete(d, { p_token, p_code }) { const h = mHost(d, p_token); if (d.games[p_code]?.host === h.id) delete d.games[p_code]; },
