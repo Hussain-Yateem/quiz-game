@@ -1,7 +1,6 @@
-// تطبيق المقدّم: الدخول، بنك الأسئلة، إنشاء المسابقات، ولوحة التحكم
+// تطبيق المقدّم: الدخول، الحسابات، بنك الأسئلة، الإدارة، إنشاء المسابقات، ولوحة التحكم
 import { $, $$, esc, ar, uid, clone, debounce, toast, copyText, arabicErr, TEAM_COLORS, TEAM_ICONS, CAT_ICONS, shuffle } from './util.js';
 import { rpc, joinRoom } from './net.js';
-import { defaultBank } from './questions.js';
 import * as E from './engine.js';
 import { renderStage, tickTimers, viewKey } from './render.js';
 
@@ -9,6 +8,7 @@ const LS_TOKEN = 'qg_token';
 const LS_USER = 'qg_user';
 let token = localStorage.getItem(LS_TOKEN);
 let root;
+let me = null; // { id, username, name, role, pending }
 
 const base = () => location.origin + location.pathname;
 const links = {
@@ -16,10 +16,23 @@ const links = {
   team: (c, id) => `${base()}?t=${c}&k=${id}`,
   host: (c) => `${base()}?h=${c}`,
 };
+const isAdmin = () => me && (me.role === 'owner' || me.role === 'admin');
+const ROLE_NAMES = { owner: 'المالك', admin: 'مشرف', host: 'مقدّم' };
 
 export async function hostApp(el, params) {
   root = el;
   if (!token) return homeView(params);
+  try {
+    me = await rpc('qg_me', { p_token: token });
+  } catch (e) {
+    if (String(e?.message).includes('auth')) {
+      localStorage.removeItem(LS_TOKEN);
+      token = null;
+      return homeView(params);
+    }
+    root.innerHTML = `<div class="center-msg"><h2>تعذّر الاتصال</h2><p class="muted">${esc(arabicErr(e))}</p><button class="btn primary" onclick="location.reload()">إعادة المحاولة</button></div>`;
+    return;
+  }
   if (params.get('h')) return gameView(params.get('h').toUpperCase(), params.get('links') === '1');
   if (params.get('new') === '1') return newGameView();
   return dashboard(params.get('tab') || 'games');
@@ -40,11 +53,22 @@ async function guarded(fn) {
   try {
     return await fn();
   } catch (e) {
-    const m = arabicErr(e);
-    toast(m, 'bad');
+    toast(arabicErr(e), 'bad');
     if (String(e?.message).includes('auth')) setTimeout(logout, 1500);
     throw e;
   }
+}
+
+const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('ar-BH', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const fmtTime = (d) => (d ? new Date(d).toLocaleString('ar-BH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+function ago(d) {
+  if (!d) return 'ما دخل للحين';
+  const s = (Date.now() - new Date(d).getTime()) / 1000;
+  if (s < 60) return 'الحين';
+  if (s < 3600) return `قبل ${ar(Math.floor(s / 60))} دقيقة`;
+  if (s < 86400) return `قبل ${ar(Math.floor(s / 3600))} ساعة`;
+  if (s < 86400 * 30) return `قبل ${ar(Math.floor(s / 86400))} يوم`;
+  return fmtDate(d);
 }
 
 // ======================= الصفحة الرئيسية والدخول =======================
@@ -55,35 +79,48 @@ function homeView(params) {
     <div class="card stack" style="margin-top:20px">
       <h2 style="margin:0">دخول برمز المسابقة</h2>
       <p class="muted" style="margin:0">للمشاركين وشاشة العرض</p>
-      <input type="text" id="joinCode" placeholder="مثال: ABC123" dir="ltr" style="text-transform:uppercase;text-align:center;font-size:22px;letter-spacing:4px" maxlength="8">
+      <input type="text" id="joinCode" placeholder="ABC123" dir="ltr" style="text-transform:uppercase;text-align:center;font-size:22px;letter-spacing:4px" maxlength="8">
       <button class="btn primary wide" id="joinBtn">دخول</button>
       <div id="joinOut"></div>
     </div>
     <div class="card stack" style="margin-top:16px">
       <h2 style="margin:0">للمقدّم</h2>
       <div class="seg" id="authSeg"><button class="on" data-m="login">تسجيل الدخول</button><button data-m="reg">حساب جديد</button></div>
+      <div id="regOnly" class="hidden">
+        <label class="f">اسمك</label><input type="text" id="nm" autocomplete="name" placeholder="الاسم اللي يظهر للآخرين">
+        <label class="f">رقم الجوال (اختياري)</label><input type="text" id="ph" inputmode="tel" dir="ltr" autocomplete="tel">
+      </div>
       <label class="f">اسم المستخدم</label><input type="text" id="u" autocomplete="username" dir="ltr" value="${esc(localStorage.getItem(LS_USER) || '')}">
       <label class="f">كلمة السر</label><input type="password" id="pw" autocomplete="current-password" dir="ltr">
       <div id="pw2wrap" class="hidden"><label class="f">أعد كلمة السر</label><input type="password" id="pw2" dir="ltr"></div>
       <button class="btn primary wide" id="authBtn">دخول</button>
+      <p class="muted hidden" id="forgot" style="font-size:13px;margin:0">نسيت كلمة السر؟ تواصل مع مدير اللعبة يغيرها لك.</p>
     </div>
   </div>`;
   let mode = 'login';
+  $('#forgot').classList.remove('hidden');
   $('#authSeg').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     mode = b.dataset.m;
     $$('#authSeg button').forEach((x) => x.classList.toggle('on', x === b));
     $('#pw2wrap').classList.toggle('hidden', mode !== 'reg');
+    $('#regOnly').classList.toggle('hidden', mode !== 'reg');
+    $('#forgot').classList.toggle('hidden', mode === 'reg');
     $('#authBtn').textContent = mode === 'reg' ? 'إنشاء الحساب' : 'دخول';
   };
   $('#authBtn').onclick = async () => {
     const u = $('#u').value.trim();
     const p = $('#pw').value;
-    if (mode === 'reg' && p !== $('#pw2').value) return toast('كلمتا السر غير متطابقتين', 'bad');
+    if (mode === 'reg') {
+      if ($('#nm').value.trim().length < 2) return toast('اكتب اسمك', 'bad');
+      if (p !== $('#pw2').value) return toast('كلمتا السر غير متطابقتين', 'bad');
+    }
     $('#authBtn').disabled = true;
     try {
-      token = await rpc(mode === 'reg' ? 'qg_register' : 'qg_login', { p_user: u, p_pass: p });
+      token = mode === 'reg'
+        ? await rpc('qg_register', { p_user: u, p_pass: p, p_name: $('#nm').value.trim(), p_phone: $('#ph').value.trim() })
+        : await rpc('qg_login', { p_user: u, p_pass: p });
       localStorage.setItem(LS_TOKEN, token);
       localStorage.setItem(LS_USER, u);
       const back = params.get('h');
@@ -115,22 +152,14 @@ function homeView(params) {
 
 // ======================= لوحة المقدّم الرئيسية =======================
 let bank = null;
-async function loadBank() {
-  if (bank) return bank;
+async function loadBank(force = false) {
+  if (bank && !force) return bank;
   bank = await guarded(() => rpc('qg_bank_get', { p_token: token }));
-  if (!bank || !bank.categories) {
-    bank = defaultBank();
-    await rpc('qg_bank_save', { p_token: token, p_bank: bank });
-  }
   return bank;
 }
-const saveBank = debounce(async () => {
-  try {
-    await rpc('qg_bank_save', { p_token: token, p_bank: bank });
-  } catch (e) {
-    toast(arabicErr(e), 'bad');
-  }
-}, 800);
+const pubCats = () => bank.categories.filter((c) => c.scope === 'public');
+const myCats = () => bank.categories.filter((c) => c.scope === 'private');
+const canEditCat = (c) => c.scope === 'private' || isAdmin();
 
 function shell(title, inner, { back = null, right = '' } = {}) {
   root.innerHTML = `
@@ -140,16 +169,27 @@ function shell(title, inner, { back = null, right = '' } = {}) {
 }
 
 async function dashboard(tab = 'games') {
-  shell('تحدي الفرق', `<div class="tabs seg"><button data-t="games" class="${tab === 'games' ? 'on' : ''}">🎮 مسابقاتي</button><button data-t="bank" class="${tab === 'bank' ? 'on' : ''}">📚 بنك الأسئلة</button></div><div id="tabBody"><div class="spinner"></div></div>`, {
-    right: `<span class="muted" style="font-size:13px">${esc(localStorage.getItem(LS_USER) || '')}</span><button class="btn small ghost" id="logoutBtn">خروج</button>`,
+  const tabs = [
+    ['games', '🎮 مسابقاتي'],
+    ['bank', '📚 الأسئلة'],
+    ['account', '👤 حسابي'],
+  ];
+  if (isAdmin()) tabs.push(['admin', `🛡️ الإدارة${me.pending ? ` <span class="pill">${ar(me.pending)}</span>` : ''}`]);
+  shell('تحدي الفرق', `<div class="tabs seg">${tabs.map(([k, v]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${v}</button>`).join('')}</div><div id="tabBody"><div class="spinner"></div></div>`, {
+    right: `<span class="muted" style="font-size:13px">${esc(me.name)}${me.role !== 'host' ? ` <span class="role-badge r-${me.role}">${ROLE_NAMES[me.role]}</span>` : ''}</span>`,
   });
-  $('#logoutBtn').onclick = () => confirm('تسجيل الخروج؟') && logout();
   $('.tabs').onclick = (e) => {
     const b = e.target.closest('button');
-    if (b) dashboard(b.dataset.t);
+    if (b) {
+      history.replaceState(null, '', base() + (b.dataset.t === 'games' ? '' : '?tab=' + b.dataset.t));
+      dashboard(b.dataset.t);
+    }
   };
   if (tab === 'games') gamesTab();
-  else bankTab();
+  else if (tab === 'bank') bankTab();
+  else if (tab === 'account') accountTab();
+  else if (tab === 'admin' && isAdmin()) adminTab();
+  else gamesTab();
 }
 
 async function gamesTab() {
@@ -165,7 +205,7 @@ async function gamesTab() {
     <div style="margin-top:16px">${list.length ? '' : '<p class="muted" style="text-align:center">ما عندك مسابقات للحين</p>'}
     ${list
       .map(
-        (g) => `<div class="list-item" data-code="${g.code}"><div class="li-icon">${g.mode === 'tournament' ? '🏆' : '⚡'}</div><div class="li-main"><div class="li-title">${esc(g.title || 'بدون اسم')}</div><div class="li-sub"><span dir="ltr">${g.code}</span>، ${g.mode === 'tournament' ? 'بطولة' : 'مباراة سريعة'}، ${new Date(g.updated_at).toLocaleDateString('ar-BH')}</div></div><button class="btn small ghost" data-del="${g.code}">🗑</button></div>`,
+        (g) => `<div class="list-item" data-code="${g.code}"><div class="li-icon">${g.mode === 'tournament' ? '🏆' : '⚡'}</div><div class="li-main"><div class="li-title">${esc(g.title || 'بدون اسم')}</div><div class="li-sub"><span dir="ltr">${g.code}</span>، ${g.mode === 'tournament' ? 'بطولة' : 'مباراة سريعة'}، ${fmtDate(g.updated_at)}</div></div><button class="btn small ghost" data-del="${g.code}">🗑</button></div>`,
       )
       .join('')}</div>`;
   $('#newBtn').onclick = () => go('new=1');
@@ -184,40 +224,93 @@ async function gamesTab() {
   };
 }
 
+// ======================= حسابي =======================
+function accountTab() {
+  const body = $('#tabBody');
+  body.innerHTML = `
+    <div class="card stack">
+      <div class="row"><div class="li-icon" style="font-size:30px">👤</div><div class="grow"><div style="font-weight:900;font-size:20px">${esc(me.name)}</div><div class="muted" dir="ltr" style="text-align:right">@${esc(me.username)}</div></div><span class="role-badge r-${me.role}">${ROLE_NAMES[me.role]}</span></div>
+      <div class="muted" style="font-size:13px">عضو من ${fmtDate(me.created_at)}</div>
+    </div>
+    <div class="card stack" style="margin-top:14px">
+      <h3 style="margin:0">بياناتي</h3>
+      <label class="f">الاسم</label><input type="text" id="pn" value="${esc(me.name)}">
+      <label class="f">رقم الجوال</label><input type="text" id="pp" dir="ltr" inputmode="tel" value="${esc(me.phone || '')}">
+      <button class="btn primary" id="saveP">حفظ</button>
+    </div>
+    <div class="card stack" style="margin-top:14px">
+      <h3 style="margin:0">تغيير كلمة السر</h3>
+      <label class="f">كلمة السر الحالية</label><input type="password" id="po" dir="ltr">
+      <label class="f">كلمة السر الجديدة</label><input type="password" id="pn1" dir="ltr">
+      <label class="f">أعدها مرة ثانية</label><input type="password" id="pn2" dir="ltr">
+      <button class="btn" id="savePw">تغيير كلمة السر</button>
+    </div>
+    <button class="btn bad wide" style="margin-top:20px" id="logoutBtn">تسجيل الخروج</button>`;
+  $('#saveP').onclick = async () => {
+    await guarded(() => rpc('qg_profile_update', { p_token: token, p_name: $('#pn').value, p_phone: $('#pp').value }));
+    me.name = $('#pn').value.trim();
+    me.phone = $('#pp').value.trim();
+    toast('تم الحفظ ✓', 'ok');
+    dashboard('account');
+  };
+  $('#savePw').onclick = async () => {
+    if ($('#pn1').value !== $('#pn2').value) return toast('كلمتا السر غير متطابقتين', 'bad');
+    await guarded(() => rpc('qg_change_password', { p_token: token, p_old: $('#po').value, p_new: $('#pn1').value }));
+    toast('تم تغيير كلمة السر ✓', 'ok');
+    ['#po', '#pn1', '#pn2'].forEach((s) => ($(s).value = ''));
+  };
+  $('#logoutBtn').onclick = () => confirm('تسجيل الخروج؟') && logout();
+}
+
 // ======================= بنك الأسئلة =======================
 const TYPE_NAMES = { mc: 'اختيار من متعدد', tf: 'صح أو خطأ', open: 'إجابة مفتوحة', order: 'ترتيب' };
 const D_NAMES = { 1: 'سهل', 2: 'متوسط', 3: 'صعب' };
+const STATUS = {
+  private: ['🔒 خاص', 's-private'],
+  pending: ['⏳ بانتظار المراجعة', 's-pending'],
+  public: ['✅ منشور في العام', 's-public'],
+  rejected: ['❌ مرفوض', 's-rejected'],
+};
+
+function catRow(c) {
+  const sub = [1, 2, 3].map((d) => `${D_NAMES[d]} ${ar(c.questions.filter((q) => (q.d || 2) === d).length)}`).join('، ');
+  const pend = c.scope === 'private' ? c.questions.filter((q) => q.status === 'pending').length : 0;
+  return `<div class="list-item" data-cat="${c.id}"><div class="li-icon" style="background:${c.color}">${esc(c.icon)}</div><div class="li-main"><div class="li-title">${esc(c.name)}</div><div class="li-sub">${ar(c.questions.length)} سؤال: ${sub}${pend ? `، ⏳ ${ar(pend)} بانتظار المراجعة` : ''}</div></div><span>←</span></div>`;
+}
 
 async function bankTab() {
   const body = $('#tabBody');
   try {
-    await loadBank();
+    await loadBank(true);
   } catch {
     return;
   }
-  const total = bank.categories.reduce((s, c) => s + c.questions.length, 0);
+  const pub = pubCats();
+  const mine = myCats();
+  const pubTotal = pub.reduce((s, c) => s + c.questions.length, 0);
+  const myTotal = mine.reduce((s, c) => s + c.questions.length, 0);
   body.innerHTML = `
-    <div class="row between"><div class="muted">${ar(bank.categories.length)} فئات، ${ar(total)} سؤال</div><button class="btn small primary" id="addCat">➕ فئة جديدة</button></div>
-    <div style="margin-top:12px">${bank.categories
-      .map((c) => `<div class="list-item" data-cat="${c.id}"><div class="li-icon" style="background:${c.color}">${esc(c.icon)}</div><div class="li-main"><div class="li-title">${esc(c.name)}</div><div class="li-sub">${ar(c.questions.length)} سؤال، ${[1, 2, 3].map((d) => `${D_NAMES[d]} ${ar(c.questions.filter((q) => (q.d || 2) === d).length)}`).join('، ')}</div></div><span>←</span></div>`)
-      .join('')}</div>
+    <div class="section-head"><div><h3>🌍 البنك العام</h3><div class="muted">${ar(pub.length)} فئات، ${ar(pubTotal)} سؤال، متاح لكل المقدّمين</div></div>${isAdmin() ? '<button class="btn small" id="addPub">➕ فئة عامة</button>' : ''}</div>
+    <div>${pub.map(catRow).join('') || '<p class="muted">ما فيه فئات عامة للحين</p>'}</div>
+    <div class="section-head" style="margin-top:26px"><div><h3>🔒 أسئلتي الخاصة</h3><div class="muted">${ar(mine.length)} فئات، ${ar(myTotal)} سؤال، ما يشوفها غيرك</div></div><button class="btn small primary" id="addCat">➕ فئة جديدة</button></div>
+    <div>${mine.map(catRow).join('') || '<div class="card muted" style="text-align:center">سوّ فئتك الأولى وأضف أسئلتك. وتقدر تقترح أي سؤال للبنك العام، ويوصل للمشرفين يراجعونه.</div>'}</div>
     <div class="card stack" style="margin-top:20px">
-      <div class="row"><button class="btn small ghost grow" id="expBtn">⬇️ تصدير ملف</button><button class="btn small ghost grow" id="impBtn">⬆️ استيراد ملف</button></div>
-      <button class="btn small ghost" id="resetBtn">↺ إضافة الأسئلة الجاهزة الناقصة</button>
+      <div class="row"><button class="btn small ghost grow" id="expBtn" ${mine.length ? '' : 'disabled'}>⬇️ تصدير أسئلتي</button><button class="btn small ghost grow" id="impBtn">⬆️ استيراد ملف</button></div>
       <input type="file" id="impFile" accept=".json,application/json" class="hidden">
     </div>`;
-  $('#addCat').onclick = () => {
-    const c = { id: uid('c'), name: 'فئة جديدة', icon: '📚', color: TEAM_COLORS[bank.categories.length % TEAM_COLORS.length], questions: [] };
-    bank.categories.push(c);
-    saveBank();
-    catEditor(c.id);
+  const newCat = async (scope) => {
+    const id = await guarded(() => rpc('qg_cat_save', { p_token: token, p_cat: { name: 'فئة جديدة', icon: '📚', color: TEAM_COLORS[bank.categories.length % TEAM_COLORS.length], scope } }));
+    await loadBank(true);
+    catEditor(id);
   };
+  $('#addCat').onclick = () => newCat('private');
+  $('#addPub') && ($('#addPub').onclick = () => newCat('public'));
   body.querySelectorAll('[data-cat]').forEach((el) => (el.onclick = () => catEditor(el.dataset.cat)));
   $('#expBtn').onclick = () => {
-    const blob = new Blob([JSON.stringify(bank, null, 1)], { type: 'application/json' });
+    const data = { v: 2, categories: mine.map((c) => ({ name: c.name, icon: c.icon, color: c.color, questions: c.questions.map(({ id, status, target, note, author, ...q }) => q) })) };
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'question-bank.json';
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+    a.download = 'my-questions.json';
     a.click();
   };
   $('#impBtn').onclick = () => $('#impFile').click();
@@ -227,75 +320,61 @@ async function bankTab() {
     try {
       const data = JSON.parse(await f.text());
       if (!Array.isArray(data.categories)) throw new Error('bad');
-      const replace = confirm('استبدال البنك الحالي بالملف؟\n(موافق = استبدال، إلغاء = دمج مع الحالي)');
-      if (replace) bank = data;
-      else for (const c of data.categories) bank.categories.push({ ...c, id: uid('c') });
-      saveBank.flush();
-      toast('تم الاستيراد ✓', 'ok');
+      const n = await guarded(() => rpc('qg_bank_import', { p_token: token, p_bank: data }));
+      toast(`تم استيراد ${ar(n)} سؤال لأسئلتك الخاصة ✓`, 'ok');
       bankTab();
     } catch {
       toast('الملف غير صالح', 'bad');
     }
-  };
-  $('#resetBtn').onclick = () => {
-    const def = defaultBank();
-    let added = 0;
-    for (const dc of def.categories) {
-      let c = bank.categories.find((x) => x.id === dc.id);
-      if (!c) {
-        bank.categories.push(dc);
-        added += dc.questions.length;
-        continue;
-      }
-      const texts = new Set(c.questions.map((q) => q.text));
-      for (const q of dc.questions) if (!texts.has(q.text)) { c.questions.push({ ...q, id: uid('q') }); added++; }
-    }
-    saveBank.flush();
-    toast(`تمت إضافة ${ar(added)} سؤال`, 'ok');
-    bankTab();
   };
 }
 
 function catEditor(cid) {
   const c = bank.categories.find((x) => x.id === cid);
   if (!c) return dashboard('bank');
+  const editable = canEditCat(c);
+  const scopeLbl = c.scope === 'public' ? '🌍 فئة عامة' : '🔒 فئة خاصة';
   shell(esc(c.name), `
-    <div class="card stack">
+    ${editable ? `<div class="card stack">
+      <div class="muted" style="font-size:13px">${scopeLbl}</div>
       <label class="f">اسم الفئة</label><input type="text" id="cn" value="${esc(c.name)}">
       <label class="f">الأيقونة</label><div class="row" id="ci">${CAT_ICONS.map((i) => `<button class="btn small ${i === c.icon ? 'primary' : 'ghost'}" data-i="${i}">${i}</button>`).join('')}</div>
       <label class="f">اللون</label><div class="colors" id="cc">${TEAM_COLORS.map((col) => `<button style="background:${col}" class="${col === c.color ? 'on' : ''}" data-c="${col}"></button>`).join('')}</div>
-    </div>
-    <div class="row between" style="margin:18px 0 10px"><h3 style="margin:0">الأسئلة (${ar(c.questions.length)})</h3><button class="btn small primary" id="addQ">➕ سؤال</button></div>
-    <div id="qlist">${c.questions.map((q, i) => `<div class="qe-item" data-q="${i}"><div class="qt">${esc(q.text)}</div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end"><span class="badge d${q.d || 2}">${D_NAMES[q.d || 2]}</span><span class="badge">${TYPE_NAMES[q.type]}</span></div></div>`).join('')}</div>
-    <button class="btn bad wide" style="margin-top:24px" id="delCat">حذف الفئة</button>`, { back: () => dashboard('bank') });
-  $('#cn').oninput = (e) => {
-    c.name = e.target.value;
-    saveBank();
-  };
-  $('#ci').onclick = (e) => {
-    const b = e.target.closest('[data-i]');
-    if (!b) return;
-    c.icon = b.dataset.i;
-    saveBank();
-    $$('#ci button').forEach((x) => (x.className = 'btn small ' + (x === b ? 'primary' : 'ghost')));
-  };
-  $('#cc').onclick = (e) => {
-    const b = e.target.closest('[data-c]');
-    if (!b) return;
-    c.color = b.dataset.c;
-    saveBank();
-    $$('#cc button').forEach((x) => x.classList.toggle('on', x === b));
-  };
-  $('#addQ').onclick = () => qEditor(c, null);
+    </div>` : `<div class="card"><div class="row"><div class="li-icon" style="background:${c.color}">${esc(c.icon)}</div><div><b>${esc(c.name)}</b><div class="muted" style="font-size:13px">${scopeLbl}، للقراءة فقط. تقدر تضيف أسئلتك في فئاتك الخاصة وتقترحها للعام.</div></div></div></div>`}
+    <div class="row between" style="margin:18px 0 10px"><h3 style="margin:0">الأسئلة (${ar(c.questions.length)})</h3>${editable ? '<button class="btn small primary" id="addQ">➕ سؤال</button>' : ''}</div>
+    <div id="qlist">${c.questions.map((q, i) => {
+      const st = c.scope === 'private' ? STATUS[q.status || 'private'] : null;
+      return `<div class="qe-item" data-q="${i}"><div class="qt">${esc(q.text)}${st ? `<div><span class="status ${st[1]}">${st[0]}</span></div>` : ''}${c.scope === 'public' && q.author ? `<div class="muted" style="font-size:12px">بواسطة ${esc(q.author)}</div>` : ''}</div><div style="display:flex;flex-direction:column;gap:4px;align-items:flex-end"><span class="badge d${q.d || 2}">${D_NAMES[q.d || 2]}</span><span class="badge">${TYPE_NAMES[q.type]}</span></div></div>`;
+    }).join('')}</div>
+    ${editable ? '<button class="btn bad wide" style="margin-top:24px" id="delCat">حذف الفئة</button>' : ''}`, { back: () => dashboard('bank') });
+  if (editable) {
+    const saveCat = debounce(() => rpc('qg_cat_save', { p_token: token, p_cat: { id: c.id, name: c.name, icon: c.icon, color: c.color } }).catch((e) => toast(arabicErr(e), 'bad')), 700);
+    $('#cn').oninput = (e) => { c.name = e.target.value; saveCat(); };
+    $('#ci').onclick = (e) => {
+      const b = e.target.closest('[data-i]');
+      if (!b) return;
+      c.icon = b.dataset.i;
+      saveCat();
+      $$('#ci button').forEach((x) => (x.className = 'btn small ' + (x === b ? 'primary' : 'ghost')));
+    };
+    $('#cc').onclick = (e) => {
+      const b = e.target.closest('[data-c]');
+      if (!b) return;
+      c.color = b.dataset.c;
+      saveCat();
+      $$('#cc button').forEach((x) => x.classList.toggle('on', x === b));
+    };
+    $('#addQ').onclick = () => qEditor(c, null);
+    $('#delCat').onclick = async () => {
+      if (!confirm(`حذف فئة «${c.name}» وكل أسئلتها؟`)) return;
+      await guarded(() => rpc('qg_cat_delete', { p_token: token, p_id: c.id }));
+      saveCat.flush?.();
+      dashboard('bank');
+    };
+  }
   $('#qlist').onclick = (e) => {
     const it = e.target.closest('[data-q]');
-    if (it) qEditor(c, Number(it.dataset.q));
-  };
-  $('#delCat').onclick = () => {
-    if (!confirm(`حذف فئة «${c.name}» وكل أسئلتها؟`)) return;
-    bank.categories = bank.categories.filter((x) => x !== c);
-    saveBank.flush();
-    dashboard('bank');
+    if (it) (editable ? qEditor : qViewer)(c, Number(it.dataset.q));
   };
 }
 
@@ -312,9 +391,28 @@ function sheet(html, onMount) {
   return close;
 }
 
-function qEditor(cat, idx) {
-  const isNew = idx == null;
-  const q = isNew ? { id: uid('q'), type: 'mc', text: '', choices: ['', '', '', ''], answer: 0, d: 2 } : clone(cat.questions[idx]);
+function answerSummary(q) {
+  if (q.type === 'mc') return q.choices.map((ch, i) => `<div class="${i === q.answer ? 'ans-ok' : 'muted'}">${i === q.answer ? '✅' : '•'} ${esc(ch)}</div>`).join('');
+  if (q.type === 'tf') return `<div class="ans-ok">✅ ${q.answer ? 'صح' : 'خطأ'}</div>`;
+  if (q.type === 'order') return q.items.map((it, i) => `<div>${ar(i + 1)}. ${esc(it)}</div>`).join('');
+  return `<div class="ans-ok">✅ ${esc(q.answer)}</div>`;
+}
+
+function qViewer(cat, idx) {
+  const q = cat.questions[idx];
+  sheet(`<h2>${esc(cat.icon)} ${esc(cat.name)}</h2><div class="q-host">${esc(q.text)}</div><div class="card" style="margin-top:10px">${answerSummary(q)}</div>
+    <div class="muted" style="margin-top:8px;font-size:13px">${TYPE_NAMES[q.type]}، ${D_NAMES[q.d || 2]}${q.author ? `، بواسطة ${esc(q.author)}` : ''}</div>
+    <button class="btn ghost wide" style="margin-top:16px" data-close>إغلاق</button>`, (el, close) => {
+    el.onclick = (e) => e.target.closest('[data-close]') && close();
+  });
+}
+
+// محرر السؤال: يُستخدم للأسئلة الخاصة والعامة، وفي المراجعة (onSubmit مخصص)
+function qEditor(cat, idx, { onSubmit = null, title = null, initial = null } = {}) {
+  const isNew = idx == null && !initial;
+  const src = initial || (isNew ? null : cat.questions[idx]);
+  const q = src ? clone(src) : { type: 'mc', text: '', choices: ['', '', '', ''], answer: 0, d: 2 };
+  const isPrivate = cat?.scope === 'private';
   const draw = (el, close) => {
     const body = () => {
       if (q.type === 'mc') {
@@ -328,13 +426,16 @@ function qEditor(cat, idx) {
       return `<label class="f">العناصر بالترتيب الصحيح (من الأول للأخير)</label>${q.items.map((it, i) => `<div class="choice-edit"><b>${ar(i + 1)}</b><input type="text" data-it="${i}" value="${esc(it)}">${q.items.length > 2 ? `<button class="btn small ghost" data-rmi="${i}">✕</button>` : ''}</div>`).join('')}${q.items.length < 6 ? '<button class="btn small ghost" id="addIt">➕ عنصر</button>' : ''}
       <div class="grid2"><div><label class="f">وصف البداية</label><input type="text" id="lab0" value="${esc(q.labels[0])}"></div><div><label class="f">وصف النهاية</label><input type="text" id="lab1" value="${esc(q.labels[1])}"></div></div>`;
     };
-    el.innerHTML = `<h2>${isNew ? 'سؤال جديد' : 'تعديل السؤال'}</h2>
+    const st = isPrivate && !isNew ? q.status || 'private' : null;
+    const statusBox = st ? `<div class="status-box ${STATUS[st][1]}"><b>${STATUS[st][0]}</b>${st === 'pending' ? '<div>السؤال عند المشرفين يراجعونه. أي تعديل الحين يلغي الطلب.</div>' : ''}${st === 'rejected' && q.note ? `<div>سبب الرفض: ${esc(q.note)}</div>` : ''}${st === 'public' ? '<div>نسخة منه منشورة في البنك العام. إذا عدلته، تحتاج تقترحه مرة ثانية عشان يتحدث هناك.</div>' : ''}</div>` : '';
+    el.innerHTML = `<h2>${title || (isNew ? 'سؤال جديد' : 'تعديل السؤال')}</h2>${statusBox}
       <label class="f">نوع السؤال</label><div class="seg" id="typeSeg">${Object.entries(TYPE_NAMES).map(([k, v]) => `<button data-t="${k}" class="${q.type === k ? 'on' : ''}">${v}</button>`).join('')}</div>
       <label class="f">نص السؤال</label><textarea id="qt">${esc(q.text)}</textarea>
       <label class="f">الصعوبة</label><div class="seg" id="dSeg">${[1, 2, 3].map((d) => `<button data-d="${d}" class="${(q.d || 2) === d ? 'on' : ''}">${D_NAMES[d]}</button>`).join('')}</div>
       <div id="tbody">${body()}</div>
       <label class="f">رابط صورة (اختياري)</label><input type="url" id="qimg" dir="ltr" value="${esc(q.image || '')}" placeholder="https://...">
-      <div class="row" style="margin-top:18px"><button class="btn primary grow" id="saveQ">حفظ</button>${isNew ? '' : '<button class="btn bad" id="delQ">حذف</button>'}<button class="btn ghost" id="cancelQ">إلغاء</button></div>`;
+      <div class="row" style="margin-top:18px"><button class="btn primary grow" id="saveQ">${onSubmit ? 'حفظ وقبول' : 'حفظ'}</button>${!isNew && !onSubmit ? '<button class="btn bad" id="delQ">حذف</button>' : ''}<button class="btn ghost" id="cancelQ">إلغاء</button></div>
+      ${isPrivate && !isNew && !onSubmit ? (st === 'pending' ? '<button class="btn ghost wide" style="margin-top:10px" id="withdrawQ">↩️ سحب طلب النشر</button>' : `<div class="card stack" style="margin-top:14px"><b>📤 اقترحه للبنك العام</b><div class="muted" style="font-size:13px">يوصل للمشرفين، وإذا وافقوا ينضاف للكل باسمك</div><select id="target">${pubCats().map((pc) => `<option value="${pc.id}" ${pc.id === q.target ? 'selected' : ''}>${esc(pc.icon)} ${esc(pc.name)}</option>`).join('')}</select><button class="btn" id="submitQ" ${pubCats().length ? '' : 'disabled'}>إرسال للمراجعة</button></div>`) : ''}`;
     const sync = () => {
       q.text = $('#qt', el).value.trim();
       q.image = $('#qimg', el).value.trim() || undefined;
@@ -345,7 +446,22 @@ function qEditor(cat, idx) {
       if ($('#openAns', el)) q.answer = $('#openAns', el).value.trim();
       if ($('#lab0', el)) q.labels = [$('#lab0', el).value, $('#lab1', el).value];
     };
-    el.onclick = (e) => {
+    const validate = () => {
+      sync();
+      if (!q.text) return toast('اكتب نص السؤال', 'bad'), false;
+      if (q.type === 'mc' && q.choices.some((x) => !String(x).trim())) return toast('عبّئ كل الخيارات أو احذف الفاضي', 'bad'), false;
+      if (q.type === 'order' && q.items.some((x) => !String(x).trim())) return toast('عبّئ كل العناصر', 'bad'), false;
+      if (q.type === 'open' && !q.answer) return toast('اكتب الإجابة الصحيحة', 'bad'), false;
+      return true;
+    };
+    const payload = () => {
+      const { status, target, note, author, ...rest } = q;
+      if (rest.type !== 'mc') delete rest.choices;
+      if (rest.type !== 'order') { delete rest.items; delete rest.labels; }
+      if (isNew) delete rest.id;
+      return rest;
+    };
+    el.onclick = async (e) => {
       const t = e.target.closest('button');
       if (!t) return;
       if (t.closest('#typeSeg')) {
@@ -365,46 +481,245 @@ function qEditor(cat, idx) {
       } else if (t.closest('#tfSeg')) {
         q.answer = t.dataset.v === '1';
         $$('#tfSeg button', el).forEach((b) => b.classList.toggle('on', b === t));
-      } else if (t.id === 'addCh') {
-        sync();
-        q.choices.push('');
-        draw(el, close);
-      } else if (t.dataset.rm != null) {
-        sync();
-        q.choices.splice(Number(t.dataset.rm), 1);
-        if (q.answer >= q.choices.length) q.answer = 0;
-        draw(el, close);
-      } else if (t.id === 'addIt') {
-        sync();
-        q.items.push('');
-        draw(el, close);
-      } else if (t.dataset.rmi != null) {
-        sync();
-        q.items.splice(Number(t.dataset.rmi), 1);
-        draw(el, close);
-      } else if (t.id === 'saveQ') {
-        sync();
-        if (!q.text) return toast('اكتب نص السؤال', 'bad');
-        if (q.type === 'mc' && q.choices.some((x) => !x.trim())) return toast('عبّئ كل الخيارات أو احذف الفاضي', 'bad');
-        if (q.type === 'order' && q.items.some((x) => !x.trim())) return toast('عبّئ كل العناصر', 'bad');
-        if (q.type === 'open' && !q.answer) return toast('اكتب الإجابة الصحيحة', 'bad');
-        if (q.type !== 'mc') delete q.choices;
-        if (q.type !== 'order') { delete q.items; delete q.labels; }
-        if (isNew) cat.questions.push(q);
-        else cat.questions[idx] = q;
-        saveBank();
-        close();
-        catEditor(cat.id);
+      } else if (t.id === 'addCh') { sync(); q.choices.push(''); draw(el, close); }
+      else if (t.dataset.rm != null) { sync(); q.choices.splice(Number(t.dataset.rm), 1); if (q.answer >= q.choices.length) q.answer = 0; draw(el, close); }
+      else if (t.id === 'addIt') { sync(); q.items.push(''); draw(el, close); }
+      else if (t.dataset.rmi != null) { sync(); q.items.splice(Number(t.dataset.rmi), 1); draw(el, close); }
+      else if (t.id === 'saveQ') {
+        if (!validate()) return;
+        t.disabled = true;
+        try {
+          if (onSubmit) await onSubmit(payload());
+          else await guarded(() => rpc('qg_q_save', { p_token: token, p_cat: cat.id, p_q: payload() }));
+          close();
+          if (!onSubmit) { await loadBank(true); catEditor(cat.id); }
+        } catch { t.disabled = false; }
       } else if (t.id === 'delQ') {
         if (!confirm('حذف السؤال؟')) return;
-        cat.questions.splice(idx, 1);
-        saveBank();
+        await guarded(() => rpc('qg_q_delete', { p_token: token, p_id: q.id }));
         close();
+        await loadBank(true);
+        catEditor(cat.id);
+      } else if (t.id === 'submitQ') {
+        if (!validate()) return;
+        const changed = JSON.stringify(payload()) !== JSON.stringify((({ status, target, note, author, ...r }) => r)(src));
+        if (!changed && q.status === 'public') return toast('السؤال منشور أصلاً في البنك العام', 'ok');
+        if (changed) await guarded(() => rpc('qg_q_save', { p_token: token, p_cat: cat.id, p_q: payload() }));
+        await guarded(() => rpc('qg_q_submit', { p_token: token, p_id: q.id, p_target: $('#target', el).value }));
+        toast('تم الإرسال للمراجعة ✓', 'ok');
+        close();
+        await loadBank(true);
+        catEditor(cat.id);
+      } else if (t.id === 'withdrawQ') {
+        await guarded(() => rpc('qg_q_withdraw', { p_token: token, p_id: q.id }));
+        close();
+        await loadBank(true);
         catEditor(cat.id);
       } else if (t.id === 'cancelQ') close();
     };
   };
   sheet('', draw);
+}
+
+// ======================= الإدارة =======================
+const ACTIONS = {
+  register: '🆕 سجّل حساب جديد',
+  login: '🔑 دخل',
+  password_change: '🔐 غيّر كلمة السر',
+  password_reset: '🔐 غيّر كلمة سر',
+  game_create: '🎮 أنشأ مسابقة',
+  cat_create: '📁 أنشأ فئة',
+  cat_delete: '🗑 حذف فئة',
+  q_submit: '📤 اقترح سؤال للعام',
+  q_approve: '✅ وافق على سؤال',
+  q_reject: '❌ رفض سؤال',
+  user_suspended: '⛔ أوقف حساب',
+  user_active: '✔️ فعّل حساب',
+  role_admin: '🛡️ رقّى لمشرف',
+  role_host: '↘️ ألغى الإشراف عن',
+  user_delete: '🗑 حذف حساب',
+  import: '⬆️ استورد أسئلة',
+};
+
+async function adminTab(sub = 'review') {
+  const body = $('#tabBody');
+  body.innerHTML = `<div class="seg" id="adminSeg" style="margin-bottom:14px">${[['review', '📝 المراجعة'], ['users', '👥 المستخدمون'], ['stats', '📊 الإحصائيات'], ['log', '🕘 السجل']].map(([k, v]) => `<button data-s="${k}" class="${sub === k ? 'on' : ''}">${v}</button>`).join('')}</div><div id="adminBody"><div class="spinner"></div></div>`;
+  $('#adminSeg').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (b) adminTab(b.dataset.s);
+  };
+  const ab = $('#adminBody');
+  try {
+    if (sub === 'review') await reviewView(ab);
+    else if (sub === 'users') await usersView(ab);
+    else if (sub === 'stats') await statsView(ab);
+    else await logView(ab);
+  } catch {}
+}
+
+async function reviewView(ab) {
+  const [list] = await Promise.all([guarded(() => rpc('qg_admin_pending', { p_token: token })), loadBank(true)]);
+  me.pending = list.length;
+  const tabBtn = $('.tabs [data-t=admin]');
+  if (tabBtn) tabBtn.innerHTML = `🛡️ الإدارة${me.pending ? ` <span class="pill">${ar(me.pending)}</span>` : ''}`;
+  if (!list.length) {
+    ab.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:50px">🎉</div><b>ما فيه أسئلة بانتظار المراجعة</b></div>';
+    return;
+  }
+  ab.innerHTML = `<p class="muted">${ar(list.length)} سؤال بانتظار المراجعة</p>${list
+    .map((q, i) => `<div class="card review-card" style="margin-bottom:12px">
+      <div class="row between"><span class="muted" style="font-size:13px">👤 ${esc(q.author || '—')} <span dir="ltr">@${esc(q.author_user || '')}</span>، ${ago(q.submitted_at)}</span>${q.updated ? '<span class="badge">تحديث لسؤال منشور</span>' : ''}</div>
+      <div class="q-host" style="margin:8px 0">${esc(q.text)}</div>
+      <div class="card" style="background:#0f1433">${answerSummary(q)}</div>
+      <div class="muted" style="font-size:13px;margin:8px 0">${TYPE_NAMES[q.type]}، ${D_NAMES[q.d || 2]}${q.image ? '، فيه صورة' : ''}</div>
+      <label class="f">ينضاف لفئة</label><select data-target="${i}">${pubCats().map((pc) => `<option value="${pc.id}" ${pc.id === q.target ? 'selected' : ''}>${esc(pc.icon)} ${esc(pc.name)}</option>`).join('')}</select>
+      <div class="row" style="margin-top:10px"><button class="btn ok grow" data-ok="${i}">✅ قبول</button><button class="btn grow" data-edit="${i}">✏️ تعديل وقبول</button><button class="btn bad grow" data-no="${i}">❌ رفض</button></div>
+    </div>`)
+    .join('')}`;
+  ab.onclick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const i = Number(b.dataset.ok ?? b.dataset.edit ?? b.dataset.no);
+    if (Number.isNaN(i)) return;
+    const q = list[i];
+    const target = $(`[data-target="${i}"]`, ab).value;
+    const review = (approve, note, data) => guarded(() => rpc('qg_admin_review', { p_token: token, p_id: q.id, p_approve: approve, p_note: note, p_target: target, p_data: data }));
+    if (b.dataset.ok != null) {
+      await review(true, null, null);
+      toast('تمت الموافقة ✓', 'ok');
+      reviewView(ab);
+    } else if (b.dataset.no != null) {
+      const note = prompt('سبب الرفض (يشوفه صاحب السؤال):', '');
+      if (note === null) return;
+      await review(false, note, null);
+      toast('تم الرفض', 'ok');
+      reviewView(ab);
+    } else {
+      const { id, target: tg, target_name, author, author_user, submitted_at, updated, ...data } = q;
+      qEditor({ scope: 'review' }, null, {
+        initial: data,
+        title: 'تعديل ثم قبول',
+        onSubmit: async (payload) => {
+          await review(true, 'تم التعديل قبل النشر', payload);
+          toast('تمت الموافقة ✓', 'ok');
+          reviewView(ab);
+        },
+      });
+    }
+  };
+}
+
+let usersCache = null;
+async function usersView(ab, filter = '') {
+  const ov = await guarded(() => rpc('qg_admin_overview', { p_token: token }));
+  usersCache = ov.users;
+  const draw = (f) => {
+    const list = usersCache.filter((u) => !f || (u.name + ' ' + u.username + ' ' + (u.phone || '')).toLowerCase().includes(f.toLowerCase()));
+    $('#ulist', ab).innerHTML = list
+      .map((u) => `<div class="list-item" data-u="${u.id}"><div class="li-icon">${u.status === 'suspended' ? '⛔' : u.role === 'owner' ? '👑' : u.role === 'admin' ? '🛡️' : '👤'}</div><div class="li-main"><div class="li-title">${esc(u.name)} <span class="role-badge r-${u.role}">${ROLE_NAMES[u.role]}</span>${u.status === 'suspended' ? ' <span class="role-badge r-sus">موقوف</span>' : ''}</div><div class="li-sub"><span dir="ltr">@${esc(u.username)}</span>، آخر دخول ${ago(u.last_login)}، ${ar(u.games)} مسابقة، ${ar(u.questions)} سؤال</div></div><span>←</span></div>`)
+      .join('') || '<p class="muted">ما فيه نتائج</p>';
+  };
+  ab.innerHTML = `<input type="text" id="usearch" placeholder="🔍 بحث بالاسم أو اسم المستخدم أو الجوال" value="${esc(filter)}"><div class="muted" style="margin:10px 0">${ar(usersCache.length)} مستخدم</div><div id="ulist"></div>`;
+  draw(filter);
+  $('#usearch', ab).oninput = (e) => draw(e.target.value);
+  $('#ulist', ab).onclick = (e) => {
+    const it = e.target.closest('[data-u]');
+    if (it) userSheet(usersCache.find((u) => u.id === it.dataset.u), () => usersView(ab, $('#usearch', ab)?.value || ''));
+  };
+}
+
+function userSheet(u, refresh) {
+  const owner = me.role === 'owner';
+  const canManage = u.role !== 'owner' && u.id !== me.id && (owner || u.role === 'host');
+  sheet(`<h2>${esc(u.name)}</h2>
+    <div class="card stack">
+      <div class="row between"><span class="muted">اسم المستخدم</span><b dir="ltr">@${esc(u.username)}</b></div>
+      <div class="row between"><span class="muted">الدور</span><span class="role-badge r-${u.role}">${ROLE_NAMES[u.role]}</span></div>
+      <div class="row between"><span class="muted">الحالة</span><b>${u.status === 'suspended' ? '⛔ موقوف' : '✔️ نشط'}</b></div>
+      <div class="row between"><span class="muted">الجوال</span><b dir="ltr">${esc(u.phone || '—')}</b></div>
+      <div class="row between"><span class="muted">تاريخ التسجيل</span><b>${fmtDate(u.created_at)}</b></div>
+      <div class="row between"><span class="muted">آخر دخول</span><b>${ago(u.last_login)}</b></div>
+      <div class="row between"><span class="muted">الأسئلة الخاصة</span><b>${ar(u.questions)}</b></div>
+      <div class="row between"><span class="muted">أسئلة اقترحها للعام</span><b>${ar(u.submitted)}</b></div>
+    </div>
+    <h3 style="margin:16px 0 8px">المسابقات (${ar(u.games)})</h3><div id="ugames"><div class="spinner"></div></div>
+    ${canManage ? `<h3 style="margin:16px 0 8px">الإجراءات</h3><div class="stack">
+      <button class="btn wide" data-act="status">${u.status === 'suspended' ? '✔️ تفعيل الحساب' : '⛔ إيقاف الحساب'}</button>
+      ${owner ? `<button class="btn wide" data-act="role">${u.role === 'admin' ? '↘️ إلغاء الإشراف' : '🛡️ ترقية لمشرف'}</button>` : ''}
+      <button class="btn wide" data-act="pw">🔐 تعيين كلمة سر جديدة</button>
+      ${owner ? '<button class="btn bad wide" data-act="del">🗑 حذف الحساب نهائياً</button>' : ''}
+    </div>` : ''}
+    <button class="btn ghost wide" style="margin-top:14px" data-act="close">إغلاق</button>`, async (el, close) => {
+    el.onclick = async (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const a = b.dataset.act;
+      if (a === 'close') return close();
+      try {
+        if (a === 'status') {
+          const ns = u.status === 'suspended' ? 'active' : 'suspended';
+          if (ns === 'suspended' && !confirm(`إيقاف حساب ${u.name}؟ ما راح يقدر يدخل لين تفعّله`)) return;
+          await guarded(() => rpc('qg_admin_user_update', { p_token: token, p_user: u.id, p_status: ns, p_role: null }));
+        } else if (a === 'role') {
+          const nr = u.role === 'admin' ? 'host' : 'admin';
+          if (!confirm(nr === 'admin' ? `ترقية ${u.name} لمشرف؟ بيقدر يراجع الأسئلة ويدير المقدّمين` : `إلغاء صلاحية الإشراف عن ${u.name}؟`)) return;
+          await guarded(() => rpc('qg_admin_user_update', { p_token: token, p_user: u.id, p_status: null, p_role: nr }));
+        } else if (a === 'pw') {
+          const pw = prompt(`كلمة السر الجديدة لـ ${u.name} (٦ أحرف أو أكثر):`);
+          if (!pw) return;
+          await guarded(() => rpc('qg_admin_reset_password', { p_token: token, p_user: u.id, p_new: pw }));
+          toast('تم تغيير كلمة السر. أرسلها له.', 'ok');
+          return;
+        } else if (a === 'del') {
+          if (prompt(`حذف حساب ${u.name} نهائياً مع كل مسابقاته وأسئلته الخاصة.\nللتأكيد اكتب اسم المستخدم: ${u.username}`) !== u.username) return toast('ما تم الحذف', 'bad');
+          await guarded(() => rpc('qg_admin_delete_user', { p_token: token, p_user: u.id }));
+        }
+        toast('تم ✓', 'ok');
+        close();
+        refresh();
+      } catch {}
+    };
+    try {
+      const games = await rpc('qg_admin_user_games', { p_token: token, p_user: u.id });
+      $('#ugames', el).innerHTML = games.length
+        ? games.map((g) => `<div class="list-item" style="cursor:default"><div class="li-icon">${g.mode === 'tournament' ? '🏆' : '⚡'}</div><div class="li-main"><div class="li-title">${esc(g.title || 'بدون اسم')}</div><div class="li-sub"><span dir="ltr">${g.code}</span>، ${ar(g.teams)} فرق، ${ar(g.matches)} مباراة، آخر تحديث ${ago(g.updated_at)}</div></div><a class="btn small ghost" target="_blank" href="${links.display(g.code)}">📺</a></div>`).join('')
+        : '<p class="muted">ما سوى مسابقات للحين</p>';
+    } catch (e) {
+      $('#ugames', el).innerHTML = `<p class="muted">${esc(arabicErr(e))}</p>`;
+    }
+  });
+}
+
+async function statsView(ab) {
+  const ov = await guarded(() => rpc('qg_admin_overview', { p_token: token }));
+  const s = ov.stats;
+  const card = (icon, n, label) => `<div class="stat"><div class="si">${icon}</div><div class="sn">${ar(n)}</div><div class="sl">${label}</div></div>`;
+  ab.innerHTML = `<div class="stats-grid">
+    ${card('👥', s.users, 'مستخدم مسجل')}${card('🟢', s.active_week, 'نشط هالأسبوع')}${card('🆕', s.new_week, 'تسجيل جديد هالأسبوع')}
+    ${card('🎮', s.games, 'مسابقة')}${card('📅', s.games_week, 'مسابقة هالأسبوع')}${card('⏳', s.pending, 'بانتظار المراجعة')}
+    ${card('🌍', s.public_q, 'سؤال في البنك العام')}${card('🔒', s.private_q, 'سؤال خاص')}
+  </div>
+  <h3 style="margin:20px 0 8px">الأكثر نشاطاً</h3>
+  ${ov.users.slice().sort((a, b) => b.games - a.games || b.questions - a.questions).slice(0, 5).map((u, i) => `<div class="list-item" style="cursor:default"><div class="li-icon">${['🥇', '🥈', '🥉', '٤', '٥'][i]}</div><div class="li-main"><div class="li-title">${esc(u.name)}</div><div class="li-sub">${ar(u.games)} مسابقة، ${ar(u.questions)} سؤال</div></div></div>`).join('')}`;
+}
+
+async function logView(ab) {
+  const log = await guarded(() => rpc('qg_admin_log', { p_token: token, p_limit: 200 }));
+  ab.innerHTML = log.length
+    ? `<div class="log">${log
+        .map((l) => {
+          const d = l.detail || {};
+          const extra = d.title || d.username || d.name || d.text || (d.questions != null ? ar(d.questions) + ' سؤال' : '') || '';
+          return `<div class="log-row"><div class="lw"><b>${esc(l.who || 'مستخدم محذوف')}</b> ${ACTIONS[l.action] || esc(l.action)}${extra ? `: <span class="muted">${esc(extra)}</span>` : ''}</div><div class="lt">${fmtTime(l.at)}</div></div>`;
+        })
+        .join('')}</div>`
+    : '<p class="muted">السجل فاضي</p>';
+}
+
+// اختيار الفئات عند إنشاء المسابقة وفي الإعدادات
+function catPicker(selected, { counts = true } = {}) {
+  const grp = (title, cats) => (cats.length ? `<div class="muted" style="font-size:13px;margin:10px 0 6px">${title}</div><div class="cat-pick">${cats.map((c) => `<label class="${selected.includes(c.id) ? 'on' : ''}"><input type="checkbox" data-cat="${c.id}" ${selected.includes(c.id) ? 'checked' : ''}>${esc(c.icon)} ${esc(c.name)}${counts ? `<small>${ar(c.questions.length)}</small>` : ''}</label>`).join('')}</div>` : '');
+  return grp('🌍 البنك العام', pubCats()) + grp('🔒 أسئلتي الخاصة', myCats().filter((c) => c.questions.length));
 }
 
 // ======================= مسابقة جديدة =======================
@@ -422,7 +737,7 @@ async function newGameView() {
     groupsN: 2,
     advance: 2,
     teams: [0, 1].map((i) => ({ id: 't' + i, name: 'الفريق ' + ['الأول', 'الثاني'][i], color: TEAM_COLORS[i], icon: TEAM_ICONS[i] })),
-    cats: bank.categories.slice(0, 6).map((c) => c.id),
+    cats: pubCats().slice(0, 6).map((c) => c.id),
     s: E.defaultSettings(),
   };
   const render = () => {
@@ -444,7 +759,7 @@ async function newGameView() {
     </div>
     <div class="card" style="margin-top:14px">
       <div class="row between"><h3 style="margin:0">الفئات</h3><span class="muted" style="font-size:13px">اللوحة تعرض ${ar(st.s.boardCats)} فئات كحد أقصى</span></div>
-      <div class="cat-pick" style="margin-top:12px">${bank.categories.map((c) => `<label class="${st.cats.includes(c.id) ? 'on' : ''}"><input type="checkbox" data-cat="${c.id}" ${st.cats.includes(c.id) ? 'checked' : ''}>${esc(c.icon)} ${esc(c.name)}<small>${ar(c.questions.length)}</small></label>`).join('')}</div>
+      ${catPicker(st.cats)}
     </div>
     <div class="card" style="margin-top:14px" id="setBox">${settingsForm(st.s)}</div>
     <button class="btn primary wide big" style="margin-top:18px" id="create">إنشاء المسابقة ✨</button>`;
@@ -974,7 +1289,7 @@ function settingsSheet() {
   let title = G.title;
   sheet(`<h2>⚙️ الإعدادات</h2><label class="f" style="margin-top:0">اسم المسابقة</label><input type="text" id="gt" value="${esc(title)}"><div id="sb">${settingsForm(s)}</div>
     <p class="muted" style="font-size:13px">تغيير الجولات واللوحة يطبق على المباراة القادمة</p>
-    <label class="f">الفئات</label><div class="cat-pick" id="gcats">${bank.categories.map((c) => `<label class="${G.categories.includes(c.id) ? 'on' : ''}"><input type="checkbox" data-cat="${c.id}" ${G.categories.includes(c.id) ? 'checked' : ''}>${esc(c.icon)} ${esc(c.name)}</label>`).join('')}</div>
+    <label class="f">الفئات</label><div id="gcats">${catPicker(G.categories, { counts: false })}</div>
     <div class="row" style="margin-top:18px"><button class="btn primary grow" id="saveS">حفظ</button><button class="btn ghost" id="cancelS">إلغاء</button></div>`, (el, close) => {
     bindSettings($('#sb', el), s);
     $('#gt', el).oninput = (e) => (title = e.target.value);

@@ -151,6 +151,32 @@ label.f { display: block; margin: 12px 0 6px; color: var(--muted); font-size: 14
 .preview-wrap { border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #000; position: relative; aspect-ratio: 16/9; }
 .preview-wrap .stage { position: absolute; top: 0; left: 0; transform-origin: top left; }
 
+/* الحسابات والإدارة */
+.pill { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 12px; margin-inline-start: 4px; }
+.role-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 20px; vertical-align: middle; }
+.r-owner { background: #f5c54233; color: var(--gold2); }
+.r-admin { background: #0090ff33; color: #7cc4ff; }
+.r-host { background: #ffffff14; color: var(--muted); }
+.r-sus { background: #ff5a5f33; color: #ff9a9d; }
+.section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.section-head h3 { margin: 0 0 2px; }
+.section-head .muted { font-size: 13px; }
+.status { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 20px; margin-top: 6px; }
+.s-private { background: #ffffff10; color: var(--muted); }
+.s-pending { background: #ffb22426; color: #ffd77a; }
+.s-public { background: #30a46c26; color: #8ff0b8; }
+.s-rejected { background: #ff5a5f26; color: #ff9a9d; }
+.status-box { border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; font-size: 14px; line-height: 1.6; }
+.ans-ok { color: #8ff0b8; font-weight: 800; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; text-align: center; }
+.stat .si { font-size: 24px; }
+.stat .sn { font-size: 30px; font-weight: 900; color: var(--gold2); }
+.stat .sl { font-size: 13px; color: var(--muted); }
+.log-row { display: flex; justify-content: space-between; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #ffffff0d; font-size: 14px; }
+.log-row .lt { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.tabs.seg button { font-size: 14px; }
+
 /* محرر الأسئلة */
 .qe-item { display: flex; gap: 10px; align-items: flex-start; padding: 12px; background: var(--card); border-radius: 12px; border: 1px solid var(--line); cursor: pointer; }
 .qe-item + .qe-item { margin-top: 6px; }

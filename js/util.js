@@ -89,6 +89,12 @@ export function arabicErr(e) {
   if (m.includes('user_taken')) return 'اسم المستخدم مستخدم من قبل، اختر اسماً آخر';
   if (m.includes('bad_user')) return 'اسم المستخدم لازم يكون من ٣ إلى ٤٠ حرفاً';
   if (m.includes('bad_pass')) return 'كلمة السر لازم تكون ٦ أحرف أو أكثر';
+  if (m.includes('suspended')) return 'حسابك موقوف، تواصل مع مدير اللعبة';
+  if (m.includes('bad_name')) return 'اكتب اسم من حرفين أو أكثر';
+  if (m.includes('forbidden')) return 'ما عندك صلاحية لهذا الإجراء';
+  if (m.includes('bad_target')) return 'اختر فئة عامة صحيحة';
+  if (m.includes('bad_question')) return 'السؤال ناقص أو غير صالح';
+  if (m.includes('too_many')) return 'وصلت للحد الأقصى المسموح';
   if (m.includes('auth')) return 'انتهت الجلسة، سجّل الدخول من جديد';
   if (m.includes('not_found')) return 'المسابقة غير موجودة';
   if (m.includes('too_big')) return 'حجم البيانات كبير جداً';
