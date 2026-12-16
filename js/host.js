@@ -2,6 +2,7 @@
 import { $, $$, esc, ar, uid, clone, debounce, toast, copyText, arabicErr, TEAM_COLORS, TEAM_ICONS, CAT_ICONS, shuffle } from './util.js';
 import { rpc, joinRoom } from './net.js';
 import * as E from './engine.js';
+import { GAME_KEYS, GAME_NAMES, STAGE_NAMES, planTournament, estimateTournament, autoStructure, describeStructure, fmtMins } from './plan.js';
 import { renderStage, tickTimers, viewKey, spinPhase } from './render.js';
 import { createStage } from './display.js';
 import { unlockAudio, setSound, sfx } from './sound.js';
@@ -744,36 +745,85 @@ async function newGameView() {
   const st = {
     title: '',
     mode: 'quick',
-    format: 'knockout',
+    format: 'multi',
     groupsN: 2,
     advance: 2,
     teams: [0, 1].map((i) => ({ id: 't' + i, name: 'الفريق ' + ['الأول', 'الثاني'][i], color: TEAM_COLORS[i], icon: TEAM_ICONS[i] })),
     cats: pubCats().slice(0, 6).map((c) => c.id),
     s: E.defaultSettings(),
+    smart: true,
+    structAuto: true,
+    minutes: 90,
+    games: GAME_KEYS.slice(),
+    stages: null,
+    est: null,
+    stageTab: 'group',
   };
+  const replan = () => {
+    if (st.mode !== 'tournament') return;
+    const n = st.teams.length;
+    const structure = st.structAuto ? null : { format: st.format, groupsN: st.groupsN, advance: st.advance };
+    if (st.smart) {
+      if (st.minutes) Object.assign(st.s, { answerTime: 20, passTime: 10, passMode: 'one' });
+      const p = planTournament({ n, minutes: st.minutes, games: st.games, base: st.s, nCats: st.cats.length, structure });
+      st.stages = p.stages;
+      st.est = p.estimate;
+      if (st.structAuto) Object.assign(st, p.structure);
+    } else {
+      if (!st.stages) st.stages = planTournament({ n, minutes: 0, games: st.games, base: st.s, nCats: st.cats.length, structure }).stages;
+      if (st.structAuto) Object.assign(st, autoStructure(n));
+      st.est = estimateTournament(n, { format: st.format, groupsN: st.groupsN, advance: st.advance }, st.stages, st.s, st.cats.length);
+    }
+  };
+  const planCard = () => {
+    const n = st.teams.length;
+    const e = st.est;
+    const ok = !st.minutes || e.total <= st.minutes + 2;
+    const row = (k) => (e.rows[k].count ? `<tr><td>${STAGE_NAMES[k]}</td><td>${ar(e.rows[k].count)}</td><td>${fmtMins(e.rows[k].mins / e.rows[k].count)}</td><td><b>${fmtMins(e.rows[k].mins)}</b></td></tr>` : '');
+    return `<div class="card stack" style="margin-top:14px">
+      <h3 style="margin:0">🧠 التخطيط الذكي</h3>
+      <div class="row">${[['family', '👨‍👩‍👧‍👦 بطولة عائلية: ساعة ونص'], ['fast', '⚡ بطولة سريعة: ساعة'], ['full', '🎉 بطولة كاملة بدون حد']].map(([k, v]) => `<button class="btn small ${st.smart && st.minutes === { family: 90, fast: 60, full: 0 }[k] ? 'primary' : 'ghost'}" data-preset="${k}">${v}</button>`).join('')}</div>
+      <label class="switch"><span>عدّل البطولة تلقائياً حسب عدد الفرق والوقت</span><input type="checkbox" id="smartSw" ${st.smart ? 'checked' : ''}></label>
+      <label class="f">الوقت المتاح للبطولة كاملة</label>
+      <div class="seg" id="minSeg">${[[45, '٤٥ د'], [60, 'ساعة'], [90, 'ساعة ونص'], [120, 'ساعتين'], [0, 'بدون حد']].map(([m, l]) => `<button data-m="${m}" class="${st.minutes === m ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <label class="f">الألعاب المسموحة (شيل اللي ما يناسبكم)</label>
+      <div class="cat-pick" id="gamesPick">${GAME_KEYS.map((k) => `<label class="${st.games.includes(k) ? 'on' : ''}"><input type="checkbox" data-game="${k}" ${st.games.includes(k) ? 'checked' : ''}>${GAME_NAMES[k]}</label>`).join('')}</div>
+      <div class="auto-banner" style="display:block;line-height:1.8"><b>الخطة:</b> ${esc(describeStructure(n, { format: st.format, groupsN: st.groupsN, advance: st.advance }))}</div>
+      <table class="stable" style="font-size:14px"><thead><tr><th>المرحلة</th><th>المباريات</th><th>مدة المباراة</th><th>المجموع</th></tr></thead><tbody>
+        ${row('group')}${row('ko')}${row('final')}
+        <tr><td>القرعة والانتقالات والتتويج</td><td></td><td></td><td>${fmtMins(e.extra)}</td></tr>
+      </tbody></table>
+      <div class="row between"><b>المدة المتوقعة: ${fmtMins(e.total)}</b>${st.minutes ? `<span class="status ${ok ? 's-public' : 's-rejected'}">${ok ? '✅ ضمن الوقت' : '⚠️ أطول من الوقت'}</span>` : ''}</div>
+      ${!st.smart ? '<p class="muted" style="font-size:13px;margin:0">التخطيط التلقائي متوقف لأنك عدلت يدوياً. شغّله عشان يرجع يضبط كل شي.</p>' : ''}
+    </div>`;
+  };
+  const structCard = () => `<div class="card stack" style="margin-top:14px">
+      <div class="row between"><h3 style="margin:0">🗂️ نظام البطولة</h3>${!st.structAuto ? '<button class="btn small ghost" id="structAuto">↺ تلقائي</button>' : '<span class="muted" style="font-size:13px">يتعدل تلقائياً</span>'}</div>
+      <div class="seg" id="fmtSeg" style="flex-wrap:wrap">${Object.entries(E.FORMATS).map(([k, v]) => `<button data-f="${k}" class="${st.format === k ? 'on' : ''}" style="min-width:45%">${v}</button>`).join('')}</div>
+      ${st.format === 'multi' || st.format === 'groups' ? `<div class="grid2"><div><label class="f">عدد المجموعات</label><select id="gN">${(st.format === 'multi' ? [1, 2, 3, 4, 5, 6] : [2, 3, 4, 5, 6, 7, 8]).map((n) => `<option value="${n}" ${st.groupsN === n ? 'selected' : ''}>${ar(n)}</option>`).join('')}</select></div><div><label class="f">المتأهلون من كل مجموعة</label><select id="adv">${[1, 2, 3].map((n) => `<option value="${n}" ${st.advance === n ? 'selected' : ''}>${ar(n)}</option>`).join('')}</select></div></div>` : ''}
+      ${st.format === 'multi' ? '<p class="muted" style="margin:0;font-size:13px">كل مجموعة تلعب مباراة وحدة كل فرقها مع بعض (حتى ٦ فرق)، وبعدها مباريات ثنائية لين النهائي</p>' : '<p class="muted" style="margin:0;font-size:13px">كل مباراة بين فريقين</p>'}
+    </div>`;
   const render = () => {
-    const maxT = st.mode === 'quick' ? 6 : 32;
+    replan();
+    const maxT = st.mode === 'quick' ? 6 : 36;
     const minT = st.mode === 'quick' ? 2 : 3;
     $('#page').innerHTML = `
     <div class="card stack">
-      <label class="f" style="margin-top:0">اسم المسابقة</label><input type="text" id="title" value="${esc(st.title)}" placeholder="مثال: تحدي العائلة">
+      <label class="f" style="margin-top:0">اسم المسابقة</label><input type="text" id="title" value="${esc(st.title)}" placeholder="مثال: بطولة العائلة">
       <label class="f">النوع</label><div class="seg" id="modeSeg"><button data-m="quick" class="${st.mode === 'quick' ? 'on' : ''}">⚡ مباراة سريعة</button><button data-m="tournament" class="${st.mode === 'tournament' ? 'on' : ''}">🏆 بطولة</button></div>
-      ${st.mode === 'tournament' ? `
-        <label class="f">نظام البطولة</label><div class="seg" id="fmtSeg">${Object.entries(E.FORMATS).map(([k, v]) => `<button data-f="${k}" class="${st.format === k ? 'on' : ''}">${v}</button>`).join('')}</div>
-        ${st.format === 'groups' ? `<div class="grid2"><div><label class="f">عدد المجموعات</label><select id="gN">${[2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}" ${st.groupsN === n ? 'selected' : ''}>${ar(n)}</option>`).join('')}</select></div><div><label class="f">المتأهلون من كل مجموعة</label><select id="adv">${[1, 2].map((n) => `<option value="${n}" ${st.advance === n ? 'selected' : ''}>${ar(n)}</option>`).join('')}</select></div></div>` : ''}
-        <p class="muted" style="margin:6px 0 0;font-size:14px">كل مباراة في البطولة تكون بين فريقين</p>` : ''}
     </div>
     <div class="card" style="margin-top:14px">
-      <div class="row between"><h3 style="margin:0">الفرق (${ar(st.teams.length)})</h3><button class="btn small primary" id="addT" ${st.teams.length >= maxT ? 'disabled' : ''}>➕ فريق</button></div>
+      <div class="row between"><h3 style="margin:0">الفرق (${ar(st.teams.length)})</h3><div class="row"><button class="btn small ghost" id="addT5" ${st.teams.length + 5 > maxT || st.mode === 'quick' ? 'disabled' : ''}>+٥</button><button class="btn small primary" id="addT" ${st.teams.length >= maxT ? 'disabled' : ''}>➕ فريق</button></div></div>
       <p class="muted" style="font-size:13px;margin:6px 0 12px">اضغط على الرمز لتغييره</p>
       <div id="teams">${st.teams.map((t, i) => `<div class="team-row"><button class="ib" style="background:${t.color}" data-ic="${i}">${t.icon}</button><input type="text" data-tn="${i}" value="${esc(t.name)}">${st.teams.length > minT ? `<button class="x" data-rt="${i}">✕</button>` : ''}</div>`).join('')}</div>
     </div>
+    ${st.mode === 'tournament' ? planCard() + structCard() + `<div class="card" style="margin-top:14px" id="stageBox">${stageEditor(st.stages, st.stageTab)}</div>` : ''}
     <div class="card" style="margin-top:14px">
-      <div class="row between"><h3 style="margin:0">الفئات</h3><span class="muted" style="font-size:13px">اللوحة تعرض ${ar(st.s.boardCats)} فئات كحد أقصى</span></div>
+      <h3 style="margin:0">الفئات</h3>
       ${catPicker(st.cats)}
     </div>
-    <div class="card" style="margin-top:14px" id="setBox">${settingsForm(st.s)}</div>
-    <button class="btn primary wide big" style="margin-top:18px" id="create">إنشاء المسابقة ✨</button>`;
+    <div class="card" style="margin-top:14px" id="setBox">${settingsForm(st.s, { tournament: st.mode === 'tournament' })}</div>
+    <button class="btn primary wide big" style="margin-top:18px" id="create">إنشاء ${st.mode === 'tournament' ? 'البطولة' : 'المسابقة'} ✨</button>`;
     bind();
   };
   const bind = () => {
@@ -786,36 +836,69 @@ async function newGameView() {
       if (st.mode === 'tournament') while (st.teams.length < 4) addTeam();
       render();
     };
-    $('#fmtSeg') && ($('#fmtSeg').onclick = (e) => { const b = e.target.closest('button'); if (b) { st.format = b.dataset.f; render(); } });
-    $('#gN') && ($('#gN').onchange = (e) => (st.groupsN = Number(e.target.value)));
-    $('#adv') && ($('#adv').onchange = (e) => (st.advance = Number(e.target.value)));
-    $('#addT').onclick = () => { addTeam(); render(); };
+    const keep = (fn) => { const y = scrollY; fn(); render(); scrollTo(0, y); };
+    $('#addT').onclick = () => keep(addTeam);
+    $('#addT5') && ($('#addT5').onclick = () => keep(() => { for (let i = 0; i < 5; i++) addTeam(); }));
     $('#teams').oninput = (e) => { const i = e.target.dataset.tn; if (i != null) st.teams[i].name = e.target.value; };
     $('#teams').onclick = (e) => {
       const rt = e.target.closest('[data-rt]');
-      if (rt) { st.teams.splice(Number(rt.dataset.rt), 1); render(); return; }
+      if (rt) { keep(() => st.teams.splice(Number(rt.dataset.rt), 1)); return; }
       const ic = e.target.closest('[data-ic]');
-      if (ic) iconPicker(st.teams[ic.dataset.ic], render);
+      if (ic) iconPicker(st.teams[ic.dataset.ic], () => keep(() => {}));
     };
     $$('[data-cat]').forEach((cb) => (cb.onchange = () => {
       const id = cb.dataset.cat;
       st.cats = cb.checked ? [...st.cats, id] : st.cats.filter((x) => x !== id);
-      cb.parentElement.classList.toggle('on', cb.checked);
+      if (st.mode === 'tournament') keep(() => {});
+      else cb.parentElement.classList.toggle('on', cb.checked);
     }));
-    bindSettings($('#setBox'), st.s);
+    if (st.mode === 'tournament') {
+      $$('[data-preset]').forEach((b) => (b.onclick = () => keep(() => {
+        const k = b.dataset.preset;
+        st.smart = true;
+        st.structAuto = true;
+        st.games = GAME_KEYS.slice();
+        st.minutes = k === 'family' ? 90 : k === 'fast' ? 60 : 0;
+        if (!st.title.trim()) st.title = k === 'family' ? 'بطولة العائلة' : st.title;
+        toast('تم ضبط البطولة ✓', 'ok');
+      })));
+      $('#smartSw').onchange = (e) => keep(() => (st.smart = e.target.checked));
+      $('#minSeg').onclick = (e) => { const b = e.target.closest('button'); if (b) keep(() => { st.minutes = Number(b.dataset.m); st.smart = true; }); };
+      $$('[data-game]').forEach((cb) => (cb.onchange = () => keep(() => {
+        st.games = cb.checked ? [...st.games, cb.dataset.game] : st.games.filter((x) => x !== cb.dataset.game);
+        if (!st.smart) {
+          for (const sk of ['group', 'ko', 'final']) {
+            const sg = st.stages[sk];
+            if (cb.dataset.game === 'wheel') { if (!cb.checked) sg.wheel = false; }
+            else if (!cb.checked) sg.rounds[cb.dataset.game] = false;
+          }
+        }
+      })));
+      $('#fmtSeg').onclick = (e) => { const b = e.target.closest('button'); if (b) keep(() => { st.format = b.dataset.f; st.structAuto = false; if (st.format === 'groups' && st.groupsN < 2) st.groupsN = 2; }); };
+      $('#gN') && ($('#gN').onchange = (e) => keep(() => { st.groupsN = Number(e.target.value); st.structAuto = false; }));
+      $('#adv') && ($('#adv').onchange = (e) => keep(() => { st.advance = Number(e.target.value); st.structAuto = false; }));
+      $('#structAuto') && ($('#structAuto').onclick = () => keep(() => (st.structAuto = true)));
+      bindStageEditor($('#stageBox'), st.stages, () => st.stageTab, (t) => (st.stageTab = t), () => keep(() => (st.smart = false)), st.games);
+    }
+    bindSettings($('#setBox'), st.s, { tournament: st.mode === 'tournament' });
     $('#create').onclick = create;
   };
   const addTeam = () => {
     const i = st.teams.length;
     const used = new Set(st.teams.map((t) => t.icon));
-    st.teams.push({ id: uid('t'), name: 'فريق ' + ar(i + 1), color: TEAM_COLORS[i % TEAM_COLORS.length], icon: TEAM_ICONS.find((x) => !used.has(x)) || '⭐' });
+    st.teams.push({ id: uid('t'), name: 'فريق ' + ar(i + 1), color: TEAM_COLORS[i % TEAM_COLORS.length], icon: TEAM_ICONS.find((x) => !used.has(x)) || TEAM_ICONS[i % TEAM_ICONS.length] });
   };
   const create = async () => {
     if (!st.title.trim()) st.title = st.mode === 'tournament' ? 'بطولة التحدي' : 'تحدي الفرق';
     if (st.teams.some((t) => !t.name.trim())) return toast('اكتب اسم كل فريق', 'bad');
     if (new Set(st.teams.map((t) => t.name.trim())).size !== st.teams.length) return toast('أسماء الفرق لازم تكون مختلفة', 'bad');
     if (!st.cats.length) return toast('اختر فئة وحدة على الأقل', 'bad');
-    if (!Object.values(st.s.rounds).some(Boolean)) return toast('اختر جولة وحدة على الأقل', 'bad');
+    if (st.mode === 'tournament') {
+      for (const k of ['group', 'ko', 'final']) if (!Object.values(st.stages[k].rounds).some(Boolean)) return toast(`اختر لعبة وحدة على الأقل في ${STAGE_NAMES[k]}`, 'bad');
+      if (st.format === 'multi' && Math.ceil(st.teams.length / st.groupsN) > 6) return toast('المجموعة الوحدة ما تزيد عن ٦ فرق، زيد عدد المجموعات', 'bad');
+      st.s.stages = clone(st.stages);
+      st.s.plan = { minutes: st.minutes, total: Math.round(st.est.total) };
+    } else if (!Object.values(st.s.rounds).some(Boolean)) return toast('اختر جولة وحدة على الأقل', 'bad');
     $('#create').disabled = true;
     try {
       const code = await rpc('qg_game_create', { p_token: token, p_title: st.title });
@@ -829,6 +912,42 @@ async function newGameView() {
     }
   };
   render();
+}
+
+// محرر الجولات لكل مرحلة
+function stageEditor(stages, tab) {
+  const sg = stages[tab];
+  const num = (k, label, opts) => `<div><label class="f">${label}</label><select data-sk="${k}">${opts.map((o) => `<option value="${o}" ${sg[k] === o ? 'selected' : ''}>${ar(o)}</option>`).join('')}</select></div>`;
+  const sw = (k, label, on) => `<label class="switch"><span>${label}</span><input type="checkbox" data-sr="${k}" ${on ? 'checked' : ''}></label>`;
+  return `<details ${stageEditor.open ? 'open' : ''} id="stDet"><summary style="cursor:pointer;list-style:none"><h3 style="margin:0">🎮 الألعاب في كل مرحلة <span class="muted" style="font-size:13px;font-weight:400">(اضغط للتخصيص)</span></h3></summary>
+    <div class="seg" id="stTabs" style="margin-top:12px">${Object.entries(STAGE_NAMES).map(([k, v]) => `<button data-st="${k}" class="${tab === k ? 'on' : ''}">${v}</button>`).join('')}</div>
+    ${sw('board', GAME_NAMES.board, sg.rounds.board)}${sg.rounds.board ? sw('wheel', GAME_NAMES.wheel, sg.wheel) : ''}${sw('order', GAME_NAMES.order, sg.rounds.order)}${sw('zoom', GAME_NAMES.zoom, sg.rounds.zoom)}${sw('charades', GAME_NAMES.charades, sg.rounds.charades)}${sw('speed', GAME_NAMES.speed, sg.rounds.speed)}${sw('final', GAME_NAMES.final, sg.rounds.final)}
+    <div class="grid2">${sg.rounds.board ? num('boardCats', 'فئات اللوحة', [2, 3, 4, 5, 6]) + num('boardRows', 'أسئلة كل فئة', [2, 3, 4, 5]) : ''}${sg.rounds.speed ? num('speedCount', 'أسئلة السرعة', [2, 3, 4, 5, 7]) : ''}${sg.rounds.order ? num('orderCount', 'أسئلة الترتيب', [1, 2, 3]) : ''}${sg.rounds.zoom ? num('zoomCount', 'عدد الصور', [1, 2, 3, 4]) : ''}${sg.rounds.charades ? num('charadesTime', 'ثواني التمثيل', [30, 45, 60, 90]) : ''}</div>
+  </details>`;
+}
+function bindStageEditor(box, stages, getTab, setTab, onChange) {
+  const det = $('#stDet', box);
+  det.ontoggle = () => (stageEditor.open = det.open);
+  $('#stTabs', box).onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    setTab(b.dataset.st);
+    stageEditor.open = true;
+    box.innerHTML = stageEditor(stages, getTab());
+    bindStageEditor(box, stages, getTab, setTab, onChange);
+  };
+  box.querySelectorAll('[data-sr]').forEach((cb) => (cb.onchange = () => {
+    const sg = stages[getTab()];
+    if (cb.dataset.sr === 'wheel') sg.wheel = cb.checked;
+    else sg.rounds[cb.dataset.sr] = cb.checked;
+    stageEditor.open = true;
+    onChange();
+  }));
+  box.querySelectorAll('[data-sk]').forEach((el) => (el.onchange = () => {
+    stages[getTab()][el.dataset.sk] = Number(el.value);
+    stageEditor.open = true;
+    onChange();
+  }));
 }
 
 function iconPicker(t, done) {
@@ -845,7 +964,7 @@ function iconPicker(t, done) {
   });
 }
 
-function settingsForm(s) {
+function settingsForm(s, opts = {}) {
   const num = (k, label, opts) => `<div><label class="f">${label}</label><select data-s="${k}">${opts.map((o) => `<option value="${o}" ${s[k] === o ? 'selected' : ''}>${ar(o)}</option>`).join('')}</select></div>`;
   const sw = (path, label) => {
     const v = path.split('.').reduce((o, k) => o[k], s);
@@ -857,9 +976,9 @@ function settingsForm(s) {
     <p class="muted" style="font-size:13px;margin:8px 0 0">${s.auto ? 'كل شي يمشي لحاله: الفرق تختار وتجاوب من جوالاتها، والتصحيح تلقائي. الأسئلة المفتوحة ما تنستخدم في هالوضع.' : 'المقدّم يتحكم بكل خطوة من جواله أو اللابتوب.'}</p>
     <label class="f">مظهر شاشة العرض</label>
     <div class="seg" data-seg="theme"><button data-v="dark" class="${s.theme !== 'light' ? 'on' : ''}">🌙 داكن</button><button data-v="light" class="${s.theme === 'light' ? 'on' : ''}">☀️ فاتح</button></div>
-    <h3 style="margin:22px 0 6px">الجولات</h3>
+    ${opts.tournament ? '' : `    <h3 style="margin:22px 0 6px">الجولات</h3>
     ${sw('rounds.board', '🎯 لوحة الفئات')}${sw('wheel', '🎡 عجلة الحظ في لوحة الفئات')}${sw('rounds.order', '🔢 رتّب الأحداث')}${sw('rounds.zoom', '🔍 الصورة المقرّبة')}${sw('rounds.charades', '🎭 مثّلها بدون كلام')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
-    <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>
+    <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>`}
     <h3 style="margin:22px 0 6px">الوقت والتحويل</h3>
     <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('orderTime', 'وقت الترتيب', [20, 30, 45, 60, 90])}${num('zoomTime', 'مدة ابتعاد الصورة', [10, 15, 20, 30])}${num('charadesTime', 'وقت التمثيل لكل فريق', [30, 45, 60, 90, 120])}${num('charadesSkips', 'مرات التخطي في التمثيل', [0, 1, 2, 3, 5])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
     <label class="f">إذا أخطأ الفريق أو انتهى وقته</label>
@@ -872,7 +991,8 @@ function settingsForm(s) {
     ${sw('surprises', '🎁 بطاقات مفاجأة في اللوحة')}${sw('wrongPenalty', '➖ خصم نقاط على الإجابة الخطأ')}${sw('showAnswer', '✅ إظهار الإجابة الصحيحة بعد كل سؤال')}${s.auto ? '' : sw('phones', '📱 الفرق تجاوب من جوالاتها')}${sw('sounds', '🔊 المؤثرات الصوتية')}`;
 }
 
-function bindSettings(box, s) {
+function bindSettings(box, s, opts) {
+  if (opts) box._opts = opts;
   box.querySelectorAll('[data-s]').forEach((el) => (el.onchange = () => (s[el.dataset.s] = Number(el.value))));
   box.querySelectorAll('[data-sw]').forEach((el) => (el.onchange = () => {
     const p = el.dataset.sw.split('.');
@@ -887,7 +1007,7 @@ function bindSettings(box, s) {
     s[k] = k === 'passRatio' ? Number(b.dataset.v) : k === 'auto' ? b.dataset.v === '1' : b.dataset.v;
     if (k === 'auto' && s.auto) s.phones = true;
     seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-    if (k === 'auto') { box.innerHTML = settingsForm(s); bindSettings(box, s); }
+    if (k === 'auto') { box.innerHTML = settingsForm(s, box._opts || {}); bindSettings(box, s, box._opts); }
   }));
 }
 
@@ -1197,6 +1317,7 @@ function renderCtl() {
   let html = '';
   if (!m) html = noMatchCtl();
   else html = matchCtl(m);
+  html = clockHtml() + html;
   ctl.innerHTML = html;
   tickTimers(ctl);
   updateOnline();
@@ -1206,6 +1327,18 @@ function renderCtl() {
     ps.innerHTML = renderStage(E.publicState(G));
     fitPreview();
   }
+}
+
+function clockHtml() {
+  const t = G.tournament;
+  if (!t || !t.startedAt || t.champion) return '';
+  const used = (Date.now() - t.startedAt) / 60000;
+  const plan = G.settings.plan;
+  const done = t.matches.filter((x) => x.status === 'done').length;
+  const total = t.matches.length || 1;
+  const expected = plan?.total ? (plan.total * done) / total : null;
+  const late = expected != null && used > expected + 5;
+  return `<div class="status" style="padding:12px 16px"><div class="row between"><b>⏱ البطولة: ${fmtMins(used)}${plan?.minutes ? ` من ${fmtMins(plan.minutes)}` : ''}</b><span class="muted" style="font-size:13px">${ar(done)} من ${ar(total)} مباريات</span></div>${late ? '<div style="color:var(--warn);font-size:13px;margin-top:4px">⚠️ متأخرين عن الخطة، تقدر تختصر بزر «إنهاء الجولة»</div>' : ''}</div>`;
 }
 
 function noMatchCtl() {
@@ -1239,11 +1372,12 @@ function noMatchCtl() {
       <div class="btns">${btn('screen', '🏆 منصة التتويج', 'primary big full', 'podium')}${btn('screen', t.format === 'league' ? '📊 الترتيب' : '🗺️ الشجرة', 'ghost', t.format === 'league' ? 'standings' : 'bracket')}${btn('screen', '📊 الترتيب', 'ghost', 'standings')}</div>`;
     return out;
   }
-  const pend = t.matches.filter((x) => x.status === 'pending' && x.a && x.b);
+  const pend = t.matches.filter((x) => x.status === 'pending' && (x.teams ? x.teams.length > 1 : x.a && x.b));
+  const vsHtml = (x) => (x.teams ? `<div class="row" style="flex-wrap:wrap;gap:4px">${x.teams.map(chip).join('')}</div>` : `<div class="row">${chip(x.a)}<span class="vs">ضد</span>${chip(x.b)}</div>`);
   const nxt = pend[0];
-  out += `<div class="status"><h3>المباراة القادمة</h3>${nxt ? `<div class="row">${chip(nxt.a)}<span class="vs">ضد</span>${chip(nxt.b)}</div><div class="muted" style="margin-top:6px">${esc(E.matchLabel(G, nxt))}</div>` : '<p class="muted">ما فيه مباراة جاهزة</p>'}</div>
+  out += `<div class="status"><h3>المباراة القادمة</h3>${nxt ? `${vsHtml(nxt)}<div class="muted" style="margin-top:6px">${esc(E.matchLabel(G, nxt))}${nxt.teams ? `، يتأهل أول ${ar(t.advance)}` : ''}</div>` : '<p class="muted">ما فيه مباراة جاهزة</p>'}</div>
     <div class="btns">${nxt ? btn('startT', '▶️ ابدأ المباراة', 'primary big full', nxt.id) : ''}${btn('screen', t.format === 'league' ? '📊 جدول الدوري' : '🗺️ الشجرة', 'ghost', t.format === 'league' ? 'standings' : 'bracket')}${btn('screen', '📊 الترتيب', 'ghost', 'standings')}</div>`;
-  if (pend.length > 1) out += `<div class="status"><h3>مباريات جاهزة أخرى</h3>${pend.slice(1, 8).map((x) => `<div class="row between" style="margin-top:8px"><div class="row">${chip(x.a)}<span class="vs">ضد</span>${chip(x.b)}</div>${btn('startT', 'ابدأ', 'small', x.id)}</div>`).join('')}</div>`;
+  if (pend.length > 1) out += `<div class="status"><h3>مباريات جاهزة أخرى</h3>${pend.slice(1, 8).map((x) => `<div class="row between" style="margin-top:8px">${vsHtml(x)}${btn('startT', 'ابدأ', 'small', x.id)}</div>`).join('')}</div>`;
   return out;
 }
 
@@ -1285,7 +1419,7 @@ function matchCtl(m) {
     main = `<div class="status">${head}<h3>انتهت الجولة</h3></div><div class="btns">${btn('nextRound', m.ri < m.rounds.length - 1 ? '⏭ الجولة التالية: ' + E.ROUND_NAMES[m.rounds[m.ri + 1]] : '🏁 إنهاء المباراة', 'primary big full')}</div>`;
   } else if (!c && r === 'board') {
     const tt = E.turnTeam(m);
-    const wheel = G.settings.wheel;
+    const wheel = E.S(G).wheel;
     const sp = wheel && m.spin && m.spin.turn === tt ? m.spin : null;
     const spinning = sp && !E.spinDone(m);
     let wheelHtml = '';
@@ -1505,12 +1639,23 @@ function linksSheet() {
 
 function settingsSheet() {
   const s = clone(G.settings);
+  const tour = !!G.tournament;
+  if (tour && !s.stages) s.stages = planTournament({ n: G.teams.length, minutes: 0, games: GAME_KEYS, base: s, nCats: G.categories.length, structure: { format: G.tournament.format, groupsN: G.tournament.groupsN, advance: G.tournament.advance } }).stages;
+  let tab = 'group';
   let title = G.title;
-  sheet(`<h2>⚙️ الإعدادات</h2><label class="f" style="margin-top:0">اسم المسابقة</label><input type="text" id="gt" value="${esc(title)}"><div id="sb">${settingsForm(s)}</div>
-    <p class="muted" style="font-size:13px">تغيير الجولات واللوحة يطبق على المباراة القادمة</p>
+  sheet(`<h2>⚙️ الإعدادات</h2><label class="f" style="margin-top:0">اسم المسابقة</label><input type="text" id="gt" value="${esc(title)}">
+    ${tour ? '<div class="card" style="margin-top:14px" id="stBox"></div><p class="muted" style="font-size:13px">تغيير الألعاب يطبق من المباراة الجاية</p>' : ''}
+    <div id="sb">${settingsForm(s, { tournament: tour })}</div>
+    ${tour ? '' : '<p class="muted" style="font-size:13px">تغيير الجولات واللوحة يطبق على المباراة القادمة</p>'}
     <label class="f">الفئات</label><div id="gcats">${catPicker(G.categories, { counts: false })}</div>
     <div class="row" style="margin-top:18px"><button class="btn primary grow" id="saveS">حفظ</button><button class="btn ghost" id="cancelS">إلغاء</button></div>`, (el, close) => {
-    bindSettings($('#sb', el), s);
+    bindSettings($('#sb', el), s, { tournament: tour });
+    if (tour) {
+      const box = $('#stBox', el);
+      const draw = () => { box.innerHTML = stageEditor(s.stages, tab); bindStageEditor(box, s.stages, () => tab, (t) => (tab = t), draw); };
+      stageEditor.open = true;
+      draw();
+    }
     $('#gt', el).oninput = (e) => (title = e.target.value);
     let cats = G.categories.slice();
     $$('[data-cat]', el).forEach((cb) => (cb.onchange = () => {
@@ -1520,6 +1665,7 @@ function settingsSheet() {
     $('#cancelS', el).onclick = close;
     $('#saveS', el).onclick = () => {
       if (!cats.length) return toast('اختر فئة وحدة على الأقل', 'bad');
+      if (tour) for (const k of ['group', 'ko', 'final']) if (!Object.values(s.stages[k].rounds).some(Boolean)) return toast(`اختر لعبة وحدة على الأقل في ${STAGE_NAMES[k]}`, 'bad');
       G.settings = s;
       G.title = title.trim() || G.title;
       G.categories = cats;

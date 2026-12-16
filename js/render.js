@@ -63,7 +63,7 @@ function draw(p) {
   const last = t.drawOrder[t.drawn - 1];
   const slot = (id) => (id && shown.has(id) ? `<div class="slot filled ${id === last ? 'pop' : ''}">${chip(p, id)}</div>` : `<div class="slot empty">؟</div>`);
   let grid = '';
-  if (t.format === 'groups') {
+  if (t.format === 'groups' || t.format === 'multi') {
     grid = `<div class="groups-draw">${t.groups.map((g) => `<div class="gcol"><h3>المجموعة ${g.name}</h3>${g.teams.map(slot).join('')}</div>`).join('')}</div>`;
   } else if (t.format === 'league') {
     grid = `<div class="league-draw">${t.drawOrder.map(slot).join('')}</div>`;
@@ -104,8 +104,25 @@ function koBox(p, m) {
   return `<div class="kbox ${m.status}">${row(m.a, m.sa)}${row(m.b, m.sb)}${m.status === 'live' ? '<div class="live-dot">مباشر</div>' : ''}</div>`;
 }
 
+function multiGroups(p) {
+  const t = p.tournament;
+  return `<div class="groups-draw stg">${t.groups
+    .map((g, gi) => {
+      const m = t.matches.find((x) => x.stage === 'gm' && x.group === gi);
+      const live = m?.status === 'live';
+      const ids = m?.ranking || g.teams;
+      const rows = ids.map((id, i) => {
+        const q = m?.ranking && i < t.advance;
+        return `<div class="slot filled" style="justify-content:space-between;display:flex;padding:0 14px;${q ? 'background:var(--ok-bg);border-radius:14px' : ''}">${chip(p, id)}${m?.ranking ? `<b style="color:var(--gold);font-family:var(--display)">${ar(m.scores[id])}${q ? ' ✓' : ''}</b>` : ''}</div>`;
+      }).join('');
+      return `<div class="gcol ${live ? 'live' : ''}" style="${live ? 'border-color:var(--gold)' : ''}"><h3>المجموعة ${g.name}</h3><div class="muted" style="text-align:center;font-size:18px">${m?.status === 'done' ? 'انتهت' : live ? '🔴 تلعب الحين' : 'لم تلعب بعد'}</div>${rows}</div>`;
+    })
+    .join('')}</div>`;
+}
+
 function groupTables(p) {
   const t = p.tournament;
+  if (t.format === 'multi') return multiGroups(p);
   const gm = t.matches.filter((m) => m.stage === 'g');
   return `<div class="gtables g${Math.min(t.groups.length, 8)}">${t.groups
     .map((g, gi) => {
@@ -125,16 +142,15 @@ function bracket(p) {
   const t = p.tournament;
   if (!t) return lobby(p);
   if (t.format === 'league') return standingsView(p);
-  let inner;
-  if (t.format === 'groups' && !t.koBuilt) inner = groupTables(p);
-  else inner = koTree(p);
-  return `<div class="bracket-view"><h2 class="screen-title">${t.format === 'groups' && !t.koBuilt ? '📊 ترتيب المجموعات' : '🗺️ شجرة البطولة'}</h2>${inner}${nextUp(p)}</div>`;
+  const grp = (t.format === 'groups' || t.format === 'multi') && !t.koBuilt;
+  const inner = grp ? groupTables(p) : koTree(p);
+  return `<div class="bracket-view"><h2 class="screen-title">${grp ? '📊 المجموعات' : '🗺️ شجرة البطولة'}</h2>${inner}${nextUp(p)}</div>`;
 }
 
 function standingsView(p) {
   const t = p.tournament;
   if (!t) return lobby(p);
-  if (t.format === 'groups') return `<div class="bracket-view"><h2 class="screen-title">📊 ترتيب المجموعات</h2>${groupTables(p)}${nextUp(p)}</div>`;
+  if (t.format === 'groups' || t.format === 'multi') return `<div class="bracket-view"><h2 class="screen-title">📊 المجموعات</h2>${groupTables(p)}${nextUp(p)}</div>`;
   const st = standings(p, p.teams.map((x) => x.id), t.matches);
   return `<div class="bracket-view"><h2 class="screen-title">📊 جدول الدوري</h2><div class="ltable">${table(p, st, 1)}</div>${nextUp(p)}</div>`;
 }
@@ -142,25 +158,27 @@ function standingsView(p) {
 function nextUp(p) {
   const t = p.tournament;
   if (t.champion) return `<div class="next-up done">🏆 البطل: ${chip(p, t.champion)}</div>`;
-  const nm = t.matches.find((m) => m.status === 'live') || t.matches.find((m) => m.status === 'pending' && m.a && m.b);
+  const nm = t.matches.find((m) => m.status === 'live') || t.matches.find((m) => m.status === 'pending' && (m.teams || (m.a && m.b)));
   if (!nm) return '';
-  return `<div class="next-up">${nm.status === 'live' ? 'المباراة الحالية' : 'المباراة القادمة'}: ${chip(p, nm.a)} <span class="vs">ضد</span> ${chip(p, nm.b)}</div>`;
+  const lbl = nm.status === 'live' ? 'المباراة الحالية' : 'المباراة القادمة';
+  if (nm.teams) return `<div class="next-up">${lbl}: <b style="color:var(--gold)">المجموعة ${t.groups[nm.group].name}</b> <span class="muted">(${ar(nm.teams.length)} فرق مع بعض)</span></div>`;
+  return `<div class="next-up">${lbl}: ${chip(p, nm.a)} <span class="vs">ضد</span> ${chip(p, nm.b)}</div>`;
 }
 
 // ---------- النتائج ----------
 function result(p) {
   const rec = p.screen.rec;
   if (!rec) return lobby(p);
-  const order = rec.teams.slice().sort((a, b) => rec.scores[b] - rec.scores[a] || (b === rec.winner) - (a === rec.winner));
+  const order = rec.order || rec.teams.slice().sort((a, b) => rec.scores[b] - rec.scores[a] || (b === rec.winner) - (a === rec.winner));
   const w = team(p, rec.winner);
   return `
   <div class="result-view">
     <div class="confetti"></div>
     <div class="crown">👑</div>
     <h2 class="winner-name" style="--c:${w.color}">${esc(w.icon)} ${esc(w.name)}</h2>
-    <div class="sub">الفائز في المباراة</div>
+    <div class="sub">${rec.cut > 1 ? `المتأهلون: ${order.slice(0, rec.cut).map((id) => esc(team(p, id).name)).join(' و')}` : 'الفائز في المباراة'}</div>
     <div class="final-scores stg">
-      ${order.map((id, i) => { const t = team(p, id); return `<div class="fs-row ${i === 0 ? 'first' : ''}" style="--c:${t.color}"><span class="pos">${ar(i + 1)}</span><span class="nm">${esc(t.icon)} ${esc(t.name)}</span><b>${ar(rec.scores[id])}</b></div>`; }).join('')}
+      ${order.map((id, i) => { const t = team(p, id); return `<div class="fs-row ${i < (rec.cut || 1) ? 'first' : ''}" style="--c:${t.color}"><span class="pos">${ar(i + 1)}</span><span class="nm">${esc(t.icon)} ${esc(t.name)}</span><b>${ar(rec.scores[id])}</b></div>`; }).join('')}
     </div>
   </div>`;
 }
@@ -352,7 +370,7 @@ function scorebar(p, m) {
 
 function roundIntro(p, m, r) {
   return `<div class="round-intro A">
-    <div class="ri-num">الجولة ${ar(m.ri + 1)} من ${ar(m.rounds.length)}</div>
+    <div class="ri-num">${m.stage ? { group: 'دور المجموعات', ko: 'الأدوار الإقصائية', final: '🏆 النهائي' }[m.stage] + ' · ' : ''}الجولة ${ar(m.ri + 1)} من ${ar(m.rounds.length)}</div>
     <div class="ri-icon">${ROUND_ICONS[r] || ''}</div>
     <div class="ri-name">${ROUND_NAMES[r]}</div>
     <div class="ri-desc">${ROUND_DESC[r]}</div>
@@ -369,7 +387,7 @@ function roundEnd(p, m, r) {
 function matchDone(p, m) {
   const tie = needsTiebreak(m);
   const rk = ranking(m);
-  return `<div class="round-end A"><div class="re-title">${tie ? '⚖️ تعادل! سؤال الحسم' : 'انتهت المباراة'}</div>
+  return `<div class="round-end A"><div class="re-title">${tie ? '⚖️ تعادل! سؤال الحسم' : 'انتهت المباراة'}</div>${(m.cut || 1) > 1 && !tie ? `<div class="sub" style="margin:-12px 0 18px">يتأهل أول ${ar(m.cut)}</div>` : ''}
   <div class="final-scores">${rk.map((id, i) => { const t = team(p, id); return `<div class="fs-row ${i === 0 && !tie ? 'first' : ''}" style="--c:${t.color}"><span class="pos">${ar(i + 1)}</span><span class="nm">${esc(t.icon)} ${esc(t.name)}${m.tieWinner === id ? ' ⚡' : ''}</span><b>${ar(m.scores[id])}</b></div>`; }).join('')}</div></div>`;
 }
 

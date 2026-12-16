@@ -50,6 +50,12 @@ export async function teamApp(root, code, teamId) {
     if (d) d.classList.toggle('on', s === 'SUBSCRIBED');
   });
   setInterval(() => send('hello'), 8000);
+  // إبقاء الشاشة شغالة
+  let wl = null;
+  const lock = async () => { try { if (!wl && navigator.wakeLock) { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => (wl = null)); } } catch {} };
+  lock();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) lock(); });
+  document.addEventListener('click', lock, { once: true });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) send('sync'); });
 
   const T = (id) => p.teams.find((t) => t.id === id) || { name: '—', color: '#555', icon: '❔' };
@@ -71,13 +77,19 @@ export async function teamApp(root, code, teamId) {
   function waitingMsg() {
     const tr = p.tournament;
     if (p.screen?.kind === 'result' && p.screen.rec?.teams.includes(teamId)) {
-      const won = p.screen.rec.winner === teamId;
-      return `<div class="verdict ${won ? 'ok' : 'no'}">${won ? '🏆 فزتم!' : 'خسرتم هالمرة 💔'}</div><div class="msg"><small>${ar(p.screen.rec.scores[teamId])} نقطة</small></div>`;
+      const rec = p.screen.rec;
+      const cut = rec.cut || 1;
+      const pos = (rec.order || [rec.winner]).indexOf(teamId);
+      const won = cut > 1 ? pos >= 0 && pos < cut : rec.winner === teamId;
+      return `<div class="verdict ${won ? 'ok' : 'no'}">${won ? (cut > 1 ? '🎉 تأهلتوا!' : '🏆 فزتم!') : cut > 1 ? 'ما تأهلتوا هالمرة 💔' : 'خسرتم هالمرة 💔'}</div><div class="msg"><small>${ar(rec.scores[teamId])} نقطة${cut > 1 && pos >= 0 ? `، المركز ${ar(pos + 1)}` : ''}</small></div>`;
     }
     if (tr) {
       if (tr.champion === teamId) return `<div class="verdict ok">🏆 أنتم أبطال البطولة!</div>`;
       if (!tr.drawDone) return `<div class="msg">⏳ بانتظار القرعة<small>تابعوا الشاشة</small></div>`;
       const nm = teamNextMatch(p, teamId);
+      if (nm && nm.teams) {
+        return `<div class="msg">مباراتكم القادمة<small>${esc(matchLabel(p, nm))}: ${ar(nm.teams.length)} فرق مع بعض</small></div><div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center">${nm.teams.filter((x) => x !== teamId).map(chip).join('')}</div>`;
+      }
       if (nm) {
         const opp = nm.a === teamId ? nm.b : nm.a;
         return `<div class="msg">مباراتكم القادمة<small>${esc(matchLabel(p, nm))}</small></div><div style="text-align:center">${opp ? chip(opp) : '<span class="muted">الخصم يتحدد بعد المباريات الجارية</span>'}</div>`;
