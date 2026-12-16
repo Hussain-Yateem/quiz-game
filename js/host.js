@@ -7,6 +7,9 @@ import { renderStage, tickTimers, viewKey, spinPhase } from './render.js';
 import { createStage } from './display.js';
 import { unlockAudio, setSound, sfx } from './sound.js';
 import { toggleTheme, themeIcon, applyTheme, getTheme } from './fx.js';
+import { WHEEL_TYPES, defaultWheel, wheelSegsFrom, wheelResText } from './wheel.js';
+import { wheelSvg } from './render.js';
+import { qrSvg } from './qr.js';
 
 const LS_TOKEN = 'qg_token';
 const LS_USER = 'qg_user';
@@ -419,8 +422,44 @@ function qViewer(cat, idx) {
   });
 }
 
+// تصغير الصورة قبل الرفع عشان ما تثقّل الشاشات
+function imgAspect(src) {
+  return new Promise((res) => { const i = new Image(); i.onload = () => res(Math.round((i.naturalWidth / i.naturalHeight) * 1000) / 1000 || 1.5); i.onerror = () => res(1.5); i.src = src; });
+}
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    let max = 900;
+    let qual = 0.74;
+    for (let k = 0; k < 6; k++) {
+      const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.naturalWidth * sc));
+      cv.height = Math.max(1, Math.round(img.naturalHeight * sc));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      const out = cv.toDataURL('image/jpeg', qual);
+      if (out.length < 170000) return { data: out, a: Math.round((cv.width / cv.height) * 1000) / 1000 };
+      max = Math.round(max * 0.82);
+      qual = Math.max(0.5, qual - 0.06);
+    }
+    throw new Error('too_big');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function zoomPicker(q) {
+  const z = q.zoom;
+  return `<label class="switch" style="margin-top:10px"><span>🔍 للصورة المقرّبة (تبدأ مقرّبة على نقطة تختارها)</span><input type="checkbox" id="zon" ${z ? 'checked' : ''}></label>
+    ${z ? `<p class="muted" style="font-size:13px;margin:6px 0">اضغط على الصورة على النقطة اللي تبغى التقريب يبدأ منها، مثل العين أو البوز</p>
+    <div style="text-align:center"><div style="position:relative;display:inline-block;line-height:0;cursor:crosshair"><img id="zimg" src="${esc(q.image)}" style="display:block;max-width:100%;max-height:52vh;border-radius:12px" alt=""><div class="zdot" style="left:${z.x}%;top:${z.y}%"></div></div></div>
+    <label class="f">قوة التقريب في البداية</label><div class="seg">${[[3, 'خفيف'], [5, 'متوسط'], [8, 'قوي'], [12, 'قوي جداً']].map(([v, l]) => `<button data-zs="${v}" class="${z.s === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <label class="f">كذا بتبدأ على الشاشة</label><div class="zprev" style="aspect-ratio:${z.a || 1.6};max-height:40vh;max-width:${Math.round(40 * (z.a || 1.6))}vh;margin:0 auto"><img src="${esc(q.image)}" alt="" style="transform-origin:${z.x}% ${z.y}%;transform:scale(${z.s})"></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">صور الصورة المقرّبة ما تطلع في باقي الجولات عشان ما تنكشف</p>` : ''}`;
+}
+
 // محرر السؤال: يُستخدم للأسئلة الخاصة والعامة، وفي المراجعة (onSubmit مخصص)
-function qEditor(cat, idx, { onSubmit = null, title = null, initial = null } = {}) {
+function qEditor(cat, idx, { onSubmit = null, title = null, initial = null, saveLabel = null } = {}) {
   const isNew = idx == null && !initial;
   const src = initial || (isNew ? null : cat.questions[idx]);
   const q = src ? clone(src) : { type: 'mc', text: '', choices: ['', '', '', ''], answer: 0, d: 2 };
@@ -445,12 +484,14 @@ function qEditor(cat, idx, { onSubmit = null, title = null, initial = null } = {
       <label class="f">نص السؤال</label><textarea id="qt">${esc(q.text)}</textarea>
       <label class="f">الصعوبة</label><div class="seg" id="dSeg">${[1, 2, 3].map((d) => `<button data-d="${d}" class="${(q.d || 2) === d ? 'on' : ''}">${D_NAMES[d]}</button>`).join('')}</div>
       <div id="tbody">${body()}</div>
-      <label class="f">رابط صورة (اختياري)</label><input type="url" id="qimg" dir="ltr" value="${esc(q.image || '')}" placeholder="https://...">
-      <div class="row" style="margin-top:18px"><button class="btn primary grow" id="saveQ">${onSubmit ? 'حفظ وقبول' : 'حفظ'}</button>${!isNew && !onSubmit ? '<button class="btn bad" id="delQ">حذف</button>' : ''}<button class="btn ghost" id="cancelQ">إلغاء</button></div>
+      <label class="f">صورة (اختياري)</label>
+      <div class="row" style="gap:8px;align-items:center"><label class="btn small">📷 ارفع صورة<input type="file" accept="image/*" id="qfile" hidden></label>${q.image && q.image.startsWith('data:') ? '<span class="muted grow">صورة مرفوعة ✓</span>' : `<input type="url" id="qimg" dir="ltr" class="grow" value="${esc(q.image || '')}" placeholder="أو الصق رابط صورة">`}${q.image ? '<button class="btn small ghost" id="rmImg">✕</button>' : ''}</div>
+      ${q.image ? zoomPicker(q) : ''}
+      <div class="row" style="margin-top:18px"><button class="btn primary grow" id="saveQ">${saveLabel || (onSubmit ? 'حفظ وقبول' : 'حفظ')}</button>${!isNew && !onSubmit ? '<button class="btn bad" id="delQ">حذف</button>' : ''}<button class="btn ghost" id="cancelQ">إلغاء</button></div>
       ${isPrivate && !isNew && !onSubmit ? (st === 'pending' ? '<button class="btn ghost wide" style="margin-top:10px" id="withdrawQ">↩️ سحب طلب النشر</button>' : `<div class="card stack" style="margin-top:14px"><b>📤 اقترحه للبنك العام</b><div class="muted" style="font-size:13px">يوصل للمشرفين، وإذا وافقوا ينضاف للكل باسمك</div><select id="target">${pubCats().map((pc) => `<option value="${pc.id}" ${pc.id === q.target ? 'selected' : ''}>${esc(pc.icon)} ${esc(pc.name)}</option>`).join('')}</select><button class="btn" id="submitQ" ${pubCats().length ? '' : 'disabled'}>إرسال للمراجعة</button></div>`) : ''}`;
     const sync = () => {
       q.text = $('#qt', el).value.trim();
-      q.image = $('#qimg', el).value.trim() || undefined;
+      if ($('#qimg', el)) q.image = $('#qimg', el).value.trim() || undefined;
       $$('[data-ch]', el).forEach((i) => (q.choices[i.dataset.ch] = i.value));
       $$('[data-it]', el).forEach((i) => (q.items[i.dataset.it] = i.value));
       const r = $('input[name=corr]:checked', el);
@@ -528,6 +569,35 @@ function qEditor(cat, idx, { onSubmit = null, title = null, initial = null } = {
         await loadBank(true);
         catEditor(cat.id);
       } else if (t.id === 'cancelQ') close();
+      else if (t.id === 'rmImg') { sync(); delete q.image; delete q.zoom; draw(el, close); }
+      else if (t.dataset.zs) { sync(); q.zoom.s = Number(t.dataset.zs); draw(el, close); }
+    };
+    const zi = $('#zimg', el);
+    if (zi) zi.onclick = (e) => {
+      const r = zi.getBoundingClientRect();
+      sync();
+      q.zoom.x = Math.round(((e.clientX - r.left) / r.width) * 100);
+      q.zoom.y = Math.round(((e.clientY - r.top) / r.height) * 100);
+      draw(el, close);
+    };
+    const zon = $('#zon', el);
+    if (zon) zon.onchange = async () => {
+      sync();
+      if (zon.checked) q.zoom = { x: 50, y: 40, s: 8, a: await imgAspect(q.image) };
+      else delete q.zoom;
+      draw(el, close);
+    };
+    const qf = $('#qfile', el);
+    if (qf) qf.onchange = async () => {
+      const f = qf.files[0];
+      if (!f) return;
+      sync();
+      try {
+        const r = await shrinkImage(f);
+        q.image = r.data;
+        q.zoom = { x: q.zoom?.x ?? 50, y: q.zoom?.y ?? 40, s: q.zoom?.s ?? 8, a: r.a };
+        draw(el, close);
+      } catch { toast('ما قدرنا نقرأ الصورة', 'bad'); }
     };
   };
   sheet('', draw);
@@ -979,6 +1049,7 @@ function settingsForm(s, opts = {}) {
     ${opts.tournament ? '' : `    <h3 style="margin:22px 0 6px">الجولات</h3>
     ${sw('rounds.board', '🎯 لوحة الفئات')}${sw('wheel', '🎡 عجلة الحظ في لوحة الفئات')}${sw('rounds.order', '🔢 رتّب الأحداث')}${sw('rounds.zoom', '🔍 الصورة المقرّبة')}${sw('rounds.charades', '🎭 مثّلها بدون كلام')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
     <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>`}
+    <div class="card row" style="margin-top:14px;align-items:center;gap:10px"><div class="grow"><b>🎡 خانات عجلة الحظ</b><div class="muted" style="font-size:13px">${wheelSummary(s.wheelCfg)}</div></div><button class="btn small" data-wheeled>تعديل</button></div>
     <h3 style="margin:22px 0 6px">الوقت والتحويل</h3>
     <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('orderTime', 'وقت الترتيب', [20, 30, 45, 60, 90])}${num('zoomTime', 'مدة ابتعاد الصورة', [10, 15, 20, 30])}${num('charadesTime', 'وقت التمثيل لكل فريق', [30, 45, 60, 90, 120])}${num('charadesSkips', 'مرات التخطي في التمثيل', [0, 1, 2, 3, 5])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
     <label class="f">إذا أخطأ الفريق أو انتهى وقته</label>
@@ -993,6 +1064,8 @@ function settingsForm(s, opts = {}) {
 
 function bindSettings(box, s, opts) {
   if (opts) box._opts = opts;
+  const we = box.querySelector('[data-wheeled]');
+  if (we) we.onclick = () => wheelEditor(s, () => { box.innerHTML = settingsForm(s, box._opts || {}); bindSettings(box, s, box._opts); });
   box.querySelectorAll('[data-s]').forEach((el) => (el.onchange = () => (s[el.dataset.s] = Number(el.value))));
   box.querySelectorAll('[data-sw]').forEach((el) => (el.onchange = () => {
     const p = el.dataset.sw.split('.');
@@ -1009,6 +1082,65 @@ function bindSettings(box, s, opts) {
     seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
     if (k === 'auto') { box.innerHTML = settingsForm(s, box._opts || {}); bindSettings(box, s, box._opts); }
   }));
+}
+
+// ======================= محرر عجلة الحظ =======================
+function wheelSummary(cfg) {
+  cfg = cfg || defaultWheel();
+  const n = (cfg.items || []).reduce((a, it) => a + (it.n || 0), 0);
+  return `${cfg.cats === false ? 'بدون خانات الفئات' : 'خانات الفئات'}${n ? ` + ${ar(n)} خانات خاصة` : ''}`;
+}
+function wheelEditor(s, done) {
+  const cfg = clone(s.wheelCfg || defaultWheel());
+  const demoBoard = { cols: [['📜', 'تاريخ', '#c9a227'], ['🌍', 'جغرافيا', '#3e63dd'], ['⚽', 'رياضة', '#30a46c'], ['🔬', 'علوم', '#8e4ec6']].map(([icon, name, color]) => ({ icon, name, color, cells: [{ used: false }] })) };
+  sheet('', (el, close) => {
+    const draw = () => {
+      const segs = wheelSegsFrom(demoBoard, cfg);
+      el.innerHTML = `<h2>🎡 خانات عجلة الحظ</h2>
+        <div style="display:flex;justify-content:center;margin:4px 0 10px"><svg viewBox="0 0 600 600" style="width:220px;height:220px">${wheelSvg(segs)}<circle cx="300" cy="300" r="292" fill="none" stroke="var(--gold)" stroke-width="6"/></svg></div>
+        <p class="muted" style="font-size:13px;text-align:center;margin:0 0 10px">${ar(segs.length)} خانات (المعاينة بأربع فئات للتوضيح)</p>
+        <label class="switch"><span>خانة لكل فئة من فئات اللوحة</span><input type="checkbox" id="wcats" ${cfg.cats !== false ? 'checked' : ''}></label>
+        <div class="stack" style="gap:10px;margin-top:10px">${cfg.items.map((it, i) => `<div class="card stack" style="gap:8px;padding:12px">
+          <div class="row" style="align-items:center;gap:8px"><input type="text" data-wi="${i}" data-f="icon" value="${esc(it.icon)}" style="width:52px;text-align:center;font-size:20px"><input type="text" data-wi="${i}" data-f="name" value="${esc(it.name)}" class="grow"><input type="color" data-wi="${i}" data-f="color" value="${esc(it.color)}" style="width:44px;height:40px;padding:2px"></div>
+          <div class="muted" style="font-size:12px">${esc(WHEEL_TYPES[it.type]?.desc || '')}</div>
+          <div class="row" style="align-items:center;gap:8px;flex-wrap:wrap"><span>كم مرة تتكرر:</span><div class="seg" style="flex:0 0 auto">${[0, 1, 2, 3].map((n) => `<button data-wn="${i}|${n}" class="${(it.n || 0) === n ? 'on' : ''}">${n ? ar(n) : 'لا'}</button>`).join('')}</div>
+          ${it.type === 'bonus' || it.type === 'minus' ? `<span>النقاط:</span><select data-wi="${i}" data-f="pts">${[50, 100, 150, 200, 300, 500].map((v) => `<option value="${v}" ${it.pts === v ? 'selected' : ''}>${ar(v)}</option>`).join('')}</select>` : ''}
+          ${['free', 'x2', 'lose'].includes(it.type) || it.id === 'bonus' || it.id === 'minus' ? '' : `<button class="btn small ghost" data-wdel="${i}">🗑 حذف</button>`}</div>
+        </div>`).join('')}</div>
+        <div class="row" style="margin-top:12px;flex-wrap:wrap;gap:8px"><button class="btn small ghost" data-wadd="task">➕ تحدي من عندك</button><button class="btn small ghost" data-wadd="bonus">➕ هدية نقاط</button><button class="btn small ghost" data-wadd="minus">➕ خصم نقاط</button><button class="btn small ghost" data-wreset>↺ الافتراضي</button></div>
+        <div class="row" style="margin-top:18px"><button class="btn primary grow" id="wsave">حفظ</button><button class="btn ghost" id="wcancel">إلغاء</button></div>`;
+    };
+    draw();
+    const sync = () => {
+      $$('[data-wi]', el).forEach((inp) => {
+        const it = cfg.items[Number(inp.dataset.wi)];
+        const f = inp.dataset.f;
+        it[f] = f === 'pts' ? Number(inp.value) : inp.value;
+      });
+      cfg.cats = $('#wcats', el).checked;
+    };
+    el.onchange = (e) => { sync(); draw(); };
+    el.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      sync();
+      if (b.dataset.wn) { const [i, n] = b.dataset.wn.split('|').map(Number); cfg.items[i].n = n; draw(); }
+      else if (b.dataset.wdel != null) { cfg.items.splice(Number(b.dataset.wdel), 1); draw(); }
+      else if (b.dataset.wadd) {
+        const t = b.dataset.wadd;
+        const d = WHEEL_TYPES[t];
+        cfg.items.push({ id: uid('w'), type: t, name: t === 'task' ? 'غنّوا مقطع' : t === 'bonus' ? 'هدية ٢٠٠' : 'خصم ٢٠٠', icon: d.icon, color: d.color, n: 1, pts: 200 });
+        draw();
+      } else if (b.hasAttribute('data-wreset')) { Object.assign(cfg, defaultWheel()); draw(); }
+      else if (b.id === 'wcancel') close();
+      else if (b.id === 'wsave') {
+        for (const it of cfg.items) { it.name = String(it.name || '').trim().slice(0, 24) || WHEEL_TYPES[it.type]?.name; it.icon = String(it.icon || '').trim().slice(0, 4) || WHEEL_TYPES[it.type]?.icon; }
+        s.wheelCfg = cfg;
+        close();
+        done?.();
+      }
+    };
+  });
 }
 
 // ======================= لوحة التحكم أثناء اللعب =======================
@@ -1088,6 +1220,8 @@ function becomeActive(bump) {
   passive = false;
   lease = Date.now();
   if (bump) G.seq = Math.max(G.seq, peer?.seq || 0) + 1;
+  undoStack = [];
+  snapNow();
   peer = null;
   G.online = G.online || {};
   if (fullStage) fullStage.apply(E.publicState(G));
@@ -1151,11 +1285,44 @@ function passiveCtl() {
   </div>`;
 }
 
-function commit() {
+// ---------- التراجع ----------
+let undoStack = [];
+let lastSnap = null;
+function snapNow(str) { lastSnap = { s: str || JSON.stringify(G), at: Date.now() }; }
+function shiftTimes(g, d) {
+  const m = g.match;
+  if (!m) return;
+  const c = m.cur;
+  if (c?.timer && !c.timer.paused && c.timer.end) c.timer.end += d;
+  if (c?.zoom?.running) c.zoom.start += d;
+  if (c?.openedAt) c.openedAt += d;
+  if (m.spin) m.spin.at += d;
+}
+function undo() {
+  const snap = undoStack.pop();
+  if (!snap) return toast('ما فيه خطوة ترجع لها', 'bad');
+  clearInterval(drawTimer);
+  const seq = G.seq;
+  const online = G.online;
+  G = JSON.parse(snap.s);
+  G.seq = seq;
+  G.online = online;
+  shiftTimes(G, Date.now() - snap.at);
+  commit({ noUndo: true });
+  toast('↩️ رجعنا خطوة', 'ok');
+}
+
+function commit(opts = {}) {
   if (passive) return;
+  if (!opts.noUndo && lastSnap) {
+    undoStack.push(lastSnap);
+    if (undoStack.length > 40) undoStack.shift();
+  }
   G.seq++;
   if (fullStage) { fullStage.apply(E.publicState(G)); updateFsAction(); }
-  try { localStorage.setItem('qg_game_' + G.code, JSON.stringify(G)); } catch {}
+  const str = JSON.stringify(G);
+  snapNow(str);
+  try { localStorage.setItem('qg_game_' + G.code, str); } catch {}
   broadcast(true);
   saveRemote();
   renderCtl();
@@ -1344,6 +1511,7 @@ function openFullStage() {
       <button class="theme-btn" data-fs="exit" title="رجوع للتحكم">✕</button>
       <button class="theme-btn" data-fs="pause" title="إيقاف مؤقت">${apPaused ? '▶' : '⏸'}</button>
       <button class="theme-btn" data-fs="skip" title="تخطي">⏭</button>
+      <button class="theme-btn" data-fs="undo" title="تراجع">↩️</button>
       <button class="theme-btn" data-fs="full" title="ملء الشاشة">⛶</button>
     </div>
     <div id="fsAction" style="position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:46"></div>`;
@@ -1366,7 +1534,8 @@ function openFullStage() {
     if (a && !passive) { const pa = primaryAction(); if (pa) { pa.run(); commit(); } return; }
     if (!b) return;
     const k = b.dataset.fs;
-    if (passive && (k === 'pause' || k === 'skip')) return;
+    if (passive && (k === 'pause' || k === 'skip' || k === 'undo')) return;
+    if (k === 'undo') return undo();
     if (k === 'exit') {
       fullStage = null;
       wrap.remove();
@@ -1423,7 +1592,7 @@ function renderCtl() {
   let html = '';
   if (!m) html = noMatchCtl();
   else html = matchCtl(m);
-  html = clockHtml() + html;
+  html = clockHtml() + toolsRow() + html;
   ctl.innerHTML = html;
   tickTimers(ctl);
   updateOnline();
@@ -1433,6 +1602,94 @@ function renderCtl() {
     ps.innerHTML = renderStage(E.publicState(G));
     fitPreview();
   }
+}
+
+function findBankQ(id) {
+  if (!id || !bank) return null;
+  for (const c of bank.categories) {
+    const idx = c.questions.findIndex((q) => q.id === id);
+    if (idx >= 0) return canEditCat(c) ? { cat: c, idx } : null;
+  }
+  return null;
+}
+function toolsRow() {
+  const c = G.match?.cur;
+  const fixable = G.match ? E.correctable(G).length : 0;
+  const live = c && c.base && (c.state === 'reveal' || c.revealed);
+  const qok = c?.q?.id && findBankQ(c.q.id);
+  if (!undoStack.length && !fixable && !qok) return '';
+  return `<div class="row ctl-tools" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${btn('undo', '↩️ تراجع', 'small ghost' + (undoStack.length ? '' : ' dim'))}${fixable ? btn('fixRes', '✏️ تصحيح النتيجة', live ? 'small' : 'small ghost') : ''}${qok ? btn('fixAns', '❓ الجواب غلط؟', 'small ghost') : ''}</div>`;
+}
+
+// ---------- تصحيح النتيجة ----------
+function correctionSheet() {
+  let open = null;
+  sheet('', (el, close) => {
+    const draw = () => {
+      if (!G.match) return close();
+      const list = E.correctable(G);
+      if (!list.length) {
+        el.innerHTML = '<h2>✏️ تصحيح النتيجة</h2><p class="muted">ما فيه أسئلة انكشفت للحين في هالمباراة.</p><button class="btn ghost wide" data-close>إغلاق</button>';
+        return;
+      }
+      if (open == null || !list.some((x) => x.key === open)) open = list[0].key;
+      el.innerHTML = `<h2>✏️ تصحيح النتيجة</h2><p class="muted" style="font-size:13px;margin-top:0">اختر الحكم الصحيح لكل فريق، والنقاط تتعدل لحالها.</p>${list.map((x) => recCard(x, x.key === open)).join('')}<button class="btn ghost wide" style="margin-top:12px" data-close>تم</button>`;
+    };
+    draw();
+    el.onclick = (e) => {
+      const b = e.target.closest('[data-close],[data-open],[data-ov],[data-adjr]');
+      if (!b) return;
+      if (b.hasAttribute('data-close')) return close();
+      if (b.dataset.open) { open = b.dataset.open; return draw(); }
+      if (passive) return;
+      if (b.dataset.ov) {
+        const [key, t, v] = b.dataset.ov.split('|');
+        if (E.overrideResult(G, key, t, v)) commit();
+      } else if (b.dataset.adjr) {
+        const [key, t, d] = b.dataset.adjr.split('|');
+        if (E.adjustRec(G, key, t, Number(d))) commit();
+      }
+      draw();
+    };
+  });
+}
+function recCard({ key, rec, live }, isOpen) {
+  const m = G.match;
+  const title = rec.q?.text || (rec.kind === 'charades' ? `مثّلها: ${T(rec.team).name}` : '');
+  const head = `<button class="btn ghost wide" style="justify-content:flex-start;text-align:start;white-space:normal" data-open="${key}">${E.ROUND_ICONS[rec.kind] || '❔'} ${live ? '<b>السؤال الحالي:</b> ' : ''}${esc(title.length > 70 ? title.slice(0, 68) + '…' : title)}</button>`;
+  if (!isOpen) return `<div style="margin-top:8px">${head}</div>`;
+  const teams = rec.kind === 'speed' || rec.kind === 'zoom' ? rec.teams : m.teams;
+  const sign = (d) => `<b style="color:${d > 0 ? 'var(--ok)' : d < 0 ? 'var(--bad)' : 'var(--muted)'};min-width:58px;display:inline-block;text-align:center">${d > 0 ? '+' : d < 0 ? '−' : ''}${ar(Math.abs(d))}</b>`;
+  const rows = teams.map((t) => {
+    const d = E.recDelta(m, rec, t);
+    let ctl;
+    if (E.verdictKinds(rec)) {
+      const v = E.verdictOf(rec, t);
+      const opt = (k, lbl) => `<button data-ov="${key}|${t}|${k}" class="${v === k ? 'on' : ''}">${lbl}</button>`;
+      ctl = `<div class="seg" style="flex:0 0 auto">${opt('ok', '✅')}${opt('no', '❌')}${rec.kind === 'final' ? '' : opt('none', '⚪')}</div>`;
+    } else ctl = `<div class="row" style="gap:6px"><button class="btn small ghost" data-adjr="${key}|${t}|-50">−٥٠</button><button class="btn small ghost" data-adjr="${key}|${t}|50">+٥٠</button></div>`;
+    return `<div class="row" style="align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)"><div class="grow">${chip(t)}</div>${sign(d)}${ctl}</div>`;
+  }).join('');
+  return `<div class="card" style="margin-top:8px;padding:12px">${head}${rec.q?.answerText ? `<div class="ans-host" style="margin:8px 0">✅ ${esc(rec.q.answerText)}</div>` : ''}${rows}${E.verdictKinds(rec) ? '<p class="muted" style="font-size:12px;margin:8px 0 0">✅ صح، ❌ خطأ، ⚪ ما جاوب</p>' : '<p class="muted" style="font-size:12px;margin:8px 0 0">عدّل النقاط يدوياً لهذي الجولة</p>'}</div>`;
+}
+
+// ---------- تصحيح جواب السؤال في البنك ----------
+function fixAnswer() {
+  const c = G.match?.cur;
+  const f = c?.q?.id && findBankQ(c.q.id);
+  if (!f) return toast('هذا السؤال ما ينفع يتعدل من هنا', 'bad');
+  const qid = c.q.id;
+  qEditor(f.cat, f.idx, {
+    title: '❓ تصحيح السؤال',
+    saveLabel: 'حفظ التصحيح',
+    onSubmit: async (payload) => {
+      const nq = { ...payload, id: qid };
+      await guarded(() => rpc('qg_q_save', { p_token: token, p_cat: f.cat.id, p_q: nq }));
+      f.cat.questions[f.idx] = { ...f.cat.questions[f.idx], ...nq };
+      if (!passive && E.refreshQuestion(G, nq)) { commit(); toast('انحفظ التصحيح ✓ والنقاط تعدلت', 'ok'); }
+      else toast('انحفظ في البنك ✓ ويتطبق من المرة الجاية', 'ok');
+    },
+  });
 }
 
 function clockHtml() {
@@ -1531,7 +1788,7 @@ function matchCtl(m) {
     let wheelHtml = '';
     if (wheel && !sp) wheelHtml = `<div class="btns" style="margin:8px 0">${btn('spin', '🎡 دوّر العجلة', 'primary full')}</div><p class="muted" style="font-size:13px;margin:0">${G.settings.phones ? 'أو الفريق يدوّرها من جواله' : ''}</p>`;
     else if (spinning) wheelHtml = '<p>🎡 العجلة تدور...</p>';
-    else if (sp) wheelHtml = `<p>🎡 النتيجة: <b>${sp.res.type === 'cat' ? esc(sp.res.icon + ' ' + sp.res.name) : { free: '🎯 اختيار حر', x2: '💥 نقاط مضاعفة', lose: '💨 خسارة الدور' }[sp.res.type]}</b></p>${sp.res.type === 'lose' ? `<div class="btns">${btn('wheelLose', 'الدور للفريق التالي ←', 'primary full')}</div>` : ''}`;
+    else if (sp) wheelHtml = `<p>🎡 النتيجة: <b>${sp.res.type === 'cat' ? esc(sp.res.icon + ' ' + sp.res.name) : esc(wheelResText(sp.res))}</b></p>${sp.res.type === 'lose' ? `<div class="btns">${btn('wheelLose', 'الدور للفريق التالي ←', 'primary full')}</div>` : ''}`;
     const canPick = !wheel || (sp && !spinning && sp.res.type !== 'lose');
     const onlyCi = sp && sp.res.type === 'cat' ? sp.res.ci : null;
     main = `<div class="status">${head}<div style="margin:8px 0">الدور: ${chip(tt)} <span class="muted" style="font-size:13px">${G.settings.phones ? '(يقدر يختار من جواله)' : ''}</span></div>${wheelHtml}
@@ -1662,6 +1919,9 @@ function onCtlClick(e) {
   const x = b.dataset.x;
   const m = G.match;
   const [x1, x2] = (x || '').split('|');
+  if (a === 'undo') return undo();
+  if (a === 'fixRes') return correctionSheet();
+  if (a === 'fixAns') return fixAnswer();
   switch (a) {
     case 'startQuick': E.startMatch(G, bank, G.teams.map((t) => t.id)); break;
     case 'screen': G.screen = { kind: x }; break;
@@ -1728,12 +1988,13 @@ function linksSheet() {
   const c = G.code;
   const teamLinks = G.teams.map((t) => ({ t, url: links.team(c, t.id) }));
   const allMsg = `${G.title}\n\n📺 شاشة العرض:\n${links.display(c)}\n\n${teamLinks.map(({ t, url }) => `${t.icon} ${t.name}:\n${url}`).join('\n\n')}`;
-  const card = (title, url, msg) => `<div class="link-card"><div class="lt">${title}</div><div class="url">${esc(url)}</div><div class="row"><button class="btn small ghost grow" data-copy="${esc(url)}">📋 نسخ</button><a class="btn small wa grow" target="_blank" href="https://wa.me/?text=${encodeURIComponent(msg)}">واتساب</a></div></div>`;
+  const card = (title, url, msg, qr) => `<div class="link-card"><div class="row" style="gap:12px;align-items:center">${qr ? `<div class="qr-mini">${qrSvg(url, { size: 132 })}</div>` : ''}<div class="grow" style="min-width:0"><div class="lt">${title}</div><div class="url">${esc(url)}</div></div></div><div class="row"><button class="btn small ghost grow" data-copy="${esc(url)}">📋 نسخ</button><a class="btn small wa grow" target="_blank" href="https://wa.me/?text=${encodeURIComponent(msg)}">واتساب</a></div></div>`;
   sheet(`<h2>🔗 الروابط</h2>
     ${card('📺 شاشة العرض (التلفزيون)', links.display(c), `${G.title}\nشاشة العرض:\n${links.display(c)}`)}
     ${card('🎙️ المقدّم (لجهاز ثاني)', links.host(c), `رابط المقدّم:\n${links.host(c)}`)}
     <h3 style="margin:18px 0 10px">روابط الفرق — جوال واحد لكل فريق</h3>
-    ${teamLinks.map(({ t, url }) => card(`<span style="font-size:22px">${esc(t.icon)}</span> ${esc(t.name)} <span data-online="${t.id}"></span>`, url, `${G.title}\nرابط فريق ${t.icon} ${t.name}:\n${url}`)).join('')}
+    <p class="muted" style="font-size:13px;margin:-4px 0 10px">أو خلهم يمسحون الرمز من شاشة التلفزيون وهي على شاشة الانتظار</p>
+    ${teamLinks.map(({ t, url }) => card(`<span style="font-size:22px">${esc(t.icon)}</span> ${esc(t.name)} <span data-online="${t.id}"></span>`, url, `${G.title}\nرابط فريق ${t.icon} ${t.name}:\n${url}`, true)).join('')}
     <a class="btn wa wide" target="_blank" href="https://wa.me/?text=${encodeURIComponent(allMsg)}">إرسال كل الروابط في رسالة وحدة</a>
     <button class="btn ghost wide" style="margin-top:10px" id="closeS">إغلاق</button>`, (el, close) => {
     updateOnline();
@@ -1775,6 +2036,7 @@ function settingsSheet() {
       if (!cats.length) return toast('اختر فئة وحدة على الأقل', 'bad');
       if (tour) for (const k of ['group', 'ko', 'final']) if (!Object.values(s.stages[k].rounds).some(Boolean)) return toast(`اختر لعبة وحدة على الأقل في ${STAGE_NAMES[k]}`, 'bad');
       G.settings = s;
+      if (G.match?.cfg) G.match.cfg.wheelCfg = clone(s.wheelCfg || defaultWheel());
       G.title = title.trim() || G.title;
       G.categories = cats;
       close();

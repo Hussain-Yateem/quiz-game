@@ -1,5 +1,7 @@
 // رسم شاشة العرض (تُستخدم في التلفزيون وفي معاينة المقدّم)
 import { esc, ar } from './util.js';
+import { wheelSegsFrom, wheelResText } from './wheel.js';
+import { qrSvg } from './qr.js';
 import { ROUND_NAMES, ROUND_DESC, ROUND_ICONS, SURPRISES, LIFELINES, FORMATS, standings, koRoundName, ranking, needsTiebreak, zoomPoints } from './engine.js';
 
 const LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
@@ -39,6 +41,7 @@ export function renderStage(p) {
 function lobby(p) {
   const t = p.tournament;
   const sub = p.mode === 'tournament' ? `بطولة — ${FORMATS[t.format]}` : 'مباراة سريعة';
+  if (p.settings.phones && p.teams.length <= 18 && p.teams.some((tm) => !isOnline(p, tm.id))) return qrLobby(p, sub);
   return `
   <div class="lobby">
     <div class="logo-burst">🏆</div>
@@ -48,6 +51,27 @@ function lobby(p) {
       ${p.teams.map((tm) => `<div class="team-card" style="--c:${tm.color}"><div class="ti">${esc(tm.icon)}</div><div class="tn">${esc(tm.name)}</div>${p.settings.phones ? `<div class="online ${isOnline(p, tm.id) ? 'on' : ''}">${isOnline(p, tm.id) ? 'متصل' : 'غير متصل'}</div>` : ''}</div>`).join('')}
     </div>
     <div class="code-line">رمز المسابقة <b dir="ltr">${esc(p.code)}</b></div>
+  </div>`;
+}
+
+// شاشة الانتظار مع رمز مسح لكل فريق: يمسحونه بكاميرا الجوال ويدخلون على طول
+function qrLobby(p, sub) {
+  const n = p.teams.length;
+  const cols = n <= 5 ? n : n <= 10 ? 5 : 6;
+  const rows = Math.ceil(n / cols);
+  const qs = Math.floor(Math.max(90, Math.min(230, 640 / rows - 84, 1480 / cols - 56)));
+  const base = location.origin + location.pathname;
+  const cards = p.teams.map((tm) => {
+    const on = isOnline(p, tm.id);
+    const inner = on
+      ? `<div class="qr-ok" style="width:${qs}px;height:${qs}px"><span>✅</span><b>متصل</b></div>`
+      : `<div class="qr-img" style="width:${qs}px;height:${qs}px">${qrSvg(`${base}?t=${p.code}&k=${tm.id}`, { size: qs })}</div>`;
+    return `<div class="qr-card ${on ? 'on' : ''}" style="--c:${tm.color}"><div class="qr-name"><span>${esc(tm.icon)}</span>${esc(tm.name)}</div>${inner}</div>`;
+  }).join('');
+  return `<div class="lobby qr-lobby">
+    <div class="qr-head"><h1 class="big-title" style="font-size:${rows > 2 ? 46 : 60}px">${esc(p.title)}</h1><div class="sub">${sub}</div></div>
+    <div class="qr-hint">📱 كل فريق يمسح رمزه بكاميرا الجوال</div>
+    <div class="qr-grid stg" style="grid-template-columns:repeat(${cols}, auto)">${cards}</div>
   </div>`;
 }
 
@@ -268,23 +292,22 @@ function wheelSvg(segs) {
     })
     .join('');
 }
-function segsFor(m) {
+function segsFor(p, m) {
   if (m.spin) return m.spin.segs;
-  const cats = m.board.cols.map((c, ci) => ({ type: 'cat', ci, name: c.name, icon: c.icon, color: c.color })).filter((s) => m.board.cols[s.ci].cells.some((x) => !x.used));
-  return [...cats, { type: 'free', name: 'اختيار حر', icon: '🎯', color: '#d6b26e' }, { type: 'x2', name: 'نقاط مضاعفة', icon: '💥', color: '#e9b949' }, { type: 'lose', name: 'خسارة الدور', icon: '💨', color: '#7a7a86' }];
+  return wheelSegsFrom(m.board, p.settings.wheelCfg);
 }
-const RES_TEXT = { free: '🎯 اختيار حر', x2: '💥 السؤال الجاي نقاطه مضاعفة', lose: '💨 خسارة الدور' };
+export { wheelSvg };
 function wheelView(p, m, phase) {
   const turn = m.teams[m.turn % m.teams.length];
   const sp = m.spin && m.spin.turn === turn ? m.spin : null;
-  const segs = segsFor(m);
+  const segs = segsFor(p, m);
   let rot = '';
   let side = '';
   if (sp) {
     const el = Math.max(0, hostNow(p) - sp.at) / 1000;
     rot = `class="wheel-rot" style="--from:${sp.from}deg;--to:${sp.to}deg;--dur:${sp.dur / 1000}s;--delay:-${Math.min(el, sp.dur / 1000).toFixed(2)}s"`;
     const resDelay = Math.max(0, sp.dur / 1000 - el);
-    const res = sp.res.type === 'cat' ? `${esc(sp.res.icon)} ${esc(sp.res.name)}` : RES_TEXT[sp.res.type];
+    const res = esc(wheelResText(sp.res));
     side = `<div class="wt">${chip(p, turn, 'big')}</div><div class="wr" style="--res-delay:${resDelay.toFixed(2)}s">${res}</div>`;
   } else {
     rot = `style="transform:rotate(${(m.spinRot || 0) % 360}deg);transform-origin:300px 300px"`;
@@ -324,9 +347,19 @@ function zoomView(p, m, c) {
   const choices = q.choices ? `<div class="choices n${q.choices.length}" style="margin-top:16px">${q.choices.map((ch, i) => `<div class="choice ${revealed && q.correct === i ? 'correct' : ''} ${revealed && chosen.has(i) && q.correct !== i ? 'wrong' : ''}" style="font-size:24px;padding:12px 16px"><span class="L" style="width:40px;height:40px;font-size:20px">${LETTERS[i]}</span><span>${esc(ch)}</span></div>`).join('')}</div>` : '';
   return `<div class="qview"><div class="A" style="display:flex;flex-direction:column;align-items:center">
       <div class="qmeta" style="width:760px"><span class="qcat">${esc(q.catIcon)} ${esc(q.catName)}</span><span class="qval">${esc(q.text)}</span></div>
-      <div class="zoom-box" style="height:400px;--fx:${z.fx}%;--fy:${z.fy}%" data-zd="${z.dur}" data-ze="${z.elapsed}" data-zs="${z.start}" data-zr="${z.running && !revealed ? 1 : 0}" data-zrev="${revealed ? 1 : 0}"><img src="${esc(q.image)}" alt="" referrerpolicy="no-referrer"></div>
-      <div style="width:760px">${choices}</div></div>
+      <div class="zoom-box" style="height:400px;--fx:${z.fx}%;--fy:${z.fy}%" data-zd="${z.dur}" data-zz="${z.zs || 8}" data-ze="${z.elapsed}" data-zs="${z.start}" data-zr="${z.running && !revealed ? 1 : 0}" data-zrev="${revealed ? 1 : 0}"><img src="${esc(q.image)}" alt="" referrerpolicy="no-referrer"${zfit(q.zoom)}></div>
+      <div style="width:760px">${choices}${!q.choices && revealed && q.answerText ? `<div class="choice correct" style="font-size:30px;padding:14px 20px;margin-top:16px;justify-content:center">✅ ${esc(q.answerText)}</div>` : ''}</div></div>
     <div class="qside">${side}</div></div>`;
+}
+
+// صورة مرفوعة: نحطها بحجمها الحقيقي داخل الإطار عشان نقطة التقريب تكون مضبوطة
+function zfit(zm) {
+  if (!zm || !zm.a) return '';
+  const W = 760;
+  const H = 400;
+  const w = zm.a > W / H ? W : H * zm.a;
+  const h = zm.a > W / H ? W / zm.a : H;
+  return ` style="position:absolute;object-fit:fill;left:${((W - w) / 2).toFixed(1)}px;top:${((H - h) / 2).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px"`;
 }
 
 // ---------- رتّب ----------
@@ -508,7 +541,7 @@ export function tickTimers(root, offset = 0, onTick) {
     let elapsed = Number(el.dataset.ze);
     if (el.dataset.zr === '1') elapsed += Date.now() - offset - Number(el.dataset.zs);
     const pr = el.dataset.zrev === '1' ? 1 : Math.min(1, elapsed / dur);
-    const scale = 1 + 7 * (1 - pr) ** 2;
+    const scale = 1 + (Number(el.dataset.zz || 8) - 1) * (1 - pr) ** 2;
     const img = el.querySelector('img');
     if (img) img.style.transform = `scale(${scale.toFixed(3)})`;
     const pts = root.querySelector('.zpts');

@@ -3,6 +3,7 @@ import { $, esc, ar, toast } from './util.js';
 import { rpc, joinRoom } from './net.js';
 import { LIFELINES, ROUND_NAMES, ROUND_ICONS, SURPRISES, teamNextMatch, matchLabel } from './engine.js';
 import { toggleTheme, themeIcon } from './fx.js';
+import { wheelResText } from './wheel.js';
 
 const LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
 
@@ -124,7 +125,7 @@ export async function teamApp(root, code, teamId) {
       if (sp && Date.now() - offset < sp.at + sp.dur) return `<div class="msg">🎡 العجلة تدور...</div>`;
       if (sp && sp.res.type === 'lose') return `<div class="verdict no">💨 خسرتوا الدور</div>`;
       const onlyCi = sp && sp.res.type === 'cat' ? sp.res.ci : null;
-      const head = sp ? (sp.res.type === 'cat' ? `🎡 الفئة: ${esc(sp.res.icon)} ${esc(sp.res.name)}<small>اختاروا القيمة</small>` : sp.res.type === 'x2' ? '💥 نقاط مضاعفة!<small>اختاروا أي سؤال</small>' : '🎯 اختيار حر<small>اختاروا أي سؤال</small>') : '🎯 دوركم! اختاروا سؤال';
+      const head = sp ? (sp.res.type === 'cat' ? `🎡 الفئة: ${esc(sp.res.icon)} ${esc(sp.res.name)}<small>اختاروا القيمة</small>` : `${esc(wheelResText(sp.res))}<small>اختاروا أي سؤال</small>`) : '🎯 دوركم! اختاروا سؤال';
       return `<div class="msg" style="padding:6px">${head}</div>
         <div class="t-board host-board" style="grid-template-columns:repeat(${m.board.cols.length},1fr)">${m.board.cols.map((col, ci) => `<div class="hb-col"><div class="hb-head">${esc(col.icon)}<br>${esc(col.name)}</div>${col.cells.map((cell, ri) => `<button class="${cell.used ? 'used' : ''} ${onlyCi != null && onlyCi !== ci ? 'dim' : ''}" data-pick="${ci}|${ri}">${ar(cell.v)}</button>`).join('')}</div>`).join('')}</div>`;
     }

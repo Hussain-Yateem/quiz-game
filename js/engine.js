@@ -1,6 +1,7 @@
 // منطق اللعبة: يعمل على جهاز المقدّم فقط، وهو المرجع الوحيد للحالة
 import { uid, shuffle, clone, rand } from './util.js';
 import { FLAGS, flagUrl, WORDS } from './questions.js';
+import { wheelSegsFrom, defaultWheel } from './wheel.js';
 
 // الإعدادات الفعّالة: إعدادات المرحلة الحالية في البطولة إذا وُجدت
 export const S = (g) => (g.match && g.match.cfg) || g.settings;
@@ -43,6 +44,7 @@ export function defaultSettings() {
     lifelines: { fifty: true, steal: true, double: true },
     rounds: { board: true, order: false, zoom: false, charades: false, speed: true, final: true },
     wheel: false,
+    wheelCfg: defaultWheel(),
     auto: false,
     theme: 'dark',
     charadesTime: 60,
@@ -101,6 +103,7 @@ function pickQuestion(g, bank, { cats, d, types }) {
     if (!c) continue;
     for (const q of c.questions) {
       if (types && !types.includes(q.type)) continue;
+      if (q.zoom) continue;
       pool.push({ q, cat: cid });
     }
   }
@@ -117,8 +120,10 @@ function pickQuestion(g, bank, { cats, d, types }) {
 function instQ(q, catId, bank) {
   const c = catById(bank, catId);
   const out = { id: q.id, type: q.type, text: q.text, image: q.image || null, cat: catId, catName: c?.name || '', catIcon: c?.icon || '', d: q.d || 2 };
+  if (q.zoom) out.zoom = q.zoom;
   if (q.type === 'mc') {
     const ord = shuffle(q.choices.map((_, i) => i));
+    out._p = ord;
     out.choices = ord.map((i) => q.choices[i]);
     out.correct = ord.indexOf(q.answer ?? 0);
     out.answerText = q.choices[q.answer ?? 0];
@@ -130,6 +135,7 @@ function instQ(q, catId, bank) {
     const n = q.items.length;
     let perm = shuffle(q.items.map((_, i) => i));
     if (n > 1 && perm.every((v, i) => v === i)) perm = perm.slice(1).concat(perm[0]);
+    out._p = perm;
     out.items = perm.map((i) => q.items[i]);
     out.correctOrder = q.items.map((_, k) => perm.indexOf(k));
     out.labels = q.labels || ['الأقدم', 'الأحدث'];
@@ -201,7 +207,7 @@ function setupRound(g, bank) {
   m.stage = 'intro';
   m.cur = null;
   if (r === 'board') {
-    const s = g.settings;
+    const s = S(g);
     let cats = g.categories.filter((c) => catById(bank, c));
     if (cats.length > s.boardCats) cats = shuffle(cats).slice(0, s.boardCats);
     const rows = Math.max(2, Math.min(5, s.boardRows));
@@ -224,7 +230,7 @@ function setupRound(g, bank) {
     const cats = g.categories.filter((c) => catById(bank, c));
     const cat = cats[rand(cats.length)];
     const q = pickQuestion(g, bank, { cats: [cat], d: 3, types: ['mc', 'open', 'tf'] }) || pickQuestion(g, bank, { cats, d: 3, types: ['mc', 'open', 'tf'] });
-    m.cur = { kind: 'final', state: 'bet', q, bets: {}, subs: {}, result: {}, revealed: false, timer: null };
+    m.cur = { kind: 'final', state: 'bet', q, bets: {}, subs: {}, result: {}, revealed: false, timer: null, base: { ...m.scores } };
   } else if (r === 'zoom') {
     m.zoom = { left: S(g).zoomCount, total: S(g).zoomCount };
   } else if (r === 'order') {
@@ -313,8 +319,10 @@ export function pickCell(g, bank, ci, ri) {
     if (sp.res.type === 'lose') return false;
     if (sp.res.type === 'cat' && sp.res.ci !== ci) return false;
   }
+  if (sp && (sp.res.type === 'bonus' || sp.res.type === 'minus')) m.scores[tt] += (sp.res.type === 'bonus' ? 1 : -1) * (sp.res.pts || 0);
   const cur = {
     kind: 'board',
+    base: { ...m.scores },
     cell: [ci, ri],
     value: cell.v,
     surprise: cell.s,
@@ -344,9 +352,8 @@ export function pickCell(g, bank, ci, ri) {
 }
 
 // ---------- عجلة الحظ ----------
-export function wheelSegments(m) {
-  const cats = m.board.cols.map((c, ci) => ({ type: 'cat', ci, name: c.name, icon: c.icon, color: c.color })).filter((s) => m.board.cols[s.ci].cells.some((x) => !x.used));
-  return [...cats, { type: 'free', name: 'اختيار حر', icon: '🎯', color: '#d6b26e' }, { type: 'x2', name: 'نقاط مضاعفة', icon: '💥', color: '#e9b949' }, { type: 'lose', name: 'خسارة الدور', icon: '💨', color: '#7a7a86' }];
+export function wheelSegments(g) {
+  return wheelSegsFrom(g.match.board, S(g).wheelCfg);
 }
 export function needsSpin(g) {
   const m = g.match;
@@ -358,7 +365,7 @@ export function spinWheel(g, team) {
   if (!needsSpin(g)) return false;
   const tt = turnTeam(m);
   if (team && team !== tt) return false;
-  const segs = wheelSegments(m);
+  const segs = wheelSegments(g);
   const idx = rand(segs.length);
   const seg = 360 / segs.length;
   const target = (360 - (idx * seg + seg / 2)) % 360;
@@ -394,7 +401,7 @@ function nextWord(g) {
 export function charadesReady(g) {
   const m = g.match;
   if (m.cur || m.stage !== 'play' || m.ch.ti >= m.ch.order.length) return false;
-  m.cur = { kind: 'charades', state: 'ready', team: m.ch.order[m.ch.ti], word: null, wordCat: null, got: [], skipped: [], timer: null, revealed: false, result: {} };
+  m.cur = { kind: 'charades', state: 'ready', team: m.ch.order[m.ch.ti], word: null, wordCat: null, got: [], skipped: [], timer: null, revealed: false, result: {}, base: { ...m.scores } };
   return true;
 }
 export function charadesStart(g) {
@@ -435,13 +442,22 @@ export function zoomShow(g, bank) {
   const m = g.match;
   if (m.cur || m.zoom.left <= 0) return false;
   let q = null;
+  const okType = (x) => x.type === 'mc' || x.type === 'tf' || (x.type === 'open' && !S(g).auto);
+  const own = [];
   const imgPool = [];
-  for (const cid of g.categories) {
+  const cids = new Set([...g.categories, ...bank.categories.filter((c) => c.scope === 'private').map((c) => c.id)]);
+  for (const cid of cids) {
     const c = catById(bank, cid);
-    if (c) for (const x of c.questions) if (x.image && (x.type === 'mc' || x.type === 'tf') && !g.used[x.id]) imgPool.push([x, cid]);
+    if (!c) continue;
+    for (const x of c.questions) {
+      if (!x.image || !okType(x) || g.used[x.id]) continue;
+      if (x.zoom) own.push([x, cid]);
+      else if (g.categories.includes(cid)) imgPool.push([x, cid]);
+    }
   }
-  if (imgPool.length) {
-    const [x, cid] = imgPool[rand(imgPool.length)];
+  const pool2 = own.length ? own : imgPool;
+  if (pool2.length) {
+    const [x, cid] = pool2[rand(pool2.length)];
     g.used[x.id] = true;
     q = instQ(x, cid, bank);
   } else {
@@ -454,7 +470,8 @@ export function zoomShow(g, bank) {
     q.catName = 'أعلام الدول';
     q.catIcon = '🏳️';
   }
-  m.cur = { kind: 'zoom', state: 'buzz', q, teams: m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, zoom: { start: Date.now(), dur: S(g).zoomTime * 1000, elapsed: 0, running: true, fx: 25 + rand(50), fy: 25 + rand(50) } };
+  const zf = q.zoom || null;
+  m.cur = { kind: 'zoom', state: 'buzz', q, base: { ...m.scores }, teams: m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, zoom: { start: Date.now(), dur: S(g).zoomTime * 1000, elapsed: 0, running: true, fx: zf ? zf.x : 25 + rand(50), fy: zf ? zf.y : 25 + rand(50), zs: zf ? zf.s : 8 } };
   return true;
 }
 
@@ -464,7 +481,7 @@ export function orderShow(g, bank) {
   if (m.cur || m.ord.left <= 0) return false;
   const q = pickQuestion(g, bank, { cats: g.categories, types: ['order'] }) || pickQuestion(g, bank, { cats: bank.categories.map((c) => c.id), types: ['order'] });
   if (!q) return false;
-  m.cur = { kind: 'order', state: 'answer', q, subs: {}, result: {}, cp: {}, pts: {}, revealed: false, timer: null };
+  m.cur = { kind: 'order', state: 'answer', q, subs: {}, result: {}, cp: {}, pts: {}, revealed: false, timer: null, base: { ...m.scores } };
   timerStart(m.cur, S(g).orderTime);
   return true;
 }
@@ -618,6 +635,7 @@ export function nextAfterReveal(g) {
   const m = g.match;
   const cur = m.cur;
   if (!cur || cur.state !== 'reveal') return;
+  pushPast(m, cur);
   if (cur.kind === 'board') {
     const [ci, ri] = cur.cell;
     m.board.cols[ci].cells[ri].used = true;
@@ -754,7 +772,7 @@ export function speedShow(g, bank, { tiebreak = false, teams = null } = {}) {
   if (m.cur) return false;
   const q = pickQuestion(g, bank, { cats: g.categories, d: tiebreak ? 2 : null, types: ['mc', 'open', 'tf'] });
   if (!q) return false;
-  m.cur = { kind: 'speed', state: 'buzz', q, teams: teams || m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, tiebreak, openedAt: Date.now() };
+  m.cur = { kind: 'speed', state: 'buzz', q, teams: teams || m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, tiebreak, openedAt: Date.now(), base: { ...m.scores } };
   return true;
 }
 
@@ -1140,6 +1158,7 @@ export function publicState(g) {
       wheel: !!S(g).wheel,
       theme: S(g).theme || 'dark',
       charadesSkips: S(g).charadesSkips,
+      wheelCfg: S(g).wheelCfg || null,
     },
     match: null,
   };
@@ -1147,9 +1166,13 @@ export function publicState(g) {
   if (m) {
     const pm = clone(m);
     delete pm.log;
+    delete pm.past;
+    delete pm.undoInfo;
     const cur = pm.cur;
     if (cur) {
       const showAns = cur.revealed && S(g).showAnswer;
+      if (cur.q) delete cur.q._p;
+      delete cur.base;
       if (cur.q && !showAns) {
         delete cur.q.correct;
         delete cur.q.correctOrder;
@@ -1173,4 +1196,131 @@ export function publicState(g) {
     p.match = pm;
   }
   return p;
+}
+
+// ---------- تصحيح النتيجة بعد الكشف ----------
+function pushPast(m, cur) {
+  if (!cur.base || cur.gift) return;
+  const rec = clone(cur);
+  if (rec.q) { delete rec.q.image; delete rec.q._p; }
+  delete rec.timer;
+  rec.after = { ...m.scores };
+  rec.at = Date.now();
+  m.past = (m.past || []).concat([rec]).slice(-12);
+}
+
+// الأسئلة اللي يقدر المقدّم يصحح نتيجتها: الحالي (لو انكشف) + السابقة
+export function correctable(g) {
+  const m = g.match;
+  if (!m) return [];
+  const out = (m.past || []).map((rec) => ({ key: 'a' + rec.at, rec, live: false })).reverse();
+  if (m.cur && m.cur.base && (m.cur.state === 'reveal' || m.cur.revealed) && !m.cur.gift) out.unshift({ key: 'cur', rec: m.cur, live: true });
+  return out;
+}
+function recByKey(m, key) {
+  if (key === 'cur') return m.cur;
+  return (m.past || []).find((r) => 'a' + r.at === key);
+}
+export function adjustRec(g, key, team, delta) {
+  const m = g.match;
+  const rec = m && recByKey(m, key);
+  if (!rec || !rec.base || !(team in m.scores)) return false;
+  m.scores[team] += delta;
+  if (rec !== m.cur) rec.after[team] += delta;
+  return true;
+}
+export const verdictKinds = (rec) => ['board', 'speed', 'zoom', 'final'].includes(rec.kind);
+
+// كم نقطة يستاهل الفريق في هذا السؤال حسب الحكم: ok | no | none
+function deltaFor(g, rec, team, v) {
+  if (v === 'none') return 0;
+  const s = S(g);
+  if (rec.kind === 'board') {
+    let p = rec.value * (rec.doubled ? 2 : 1);
+    if (rec.surprise === 'all') return v === 'ok' ? rec.value : s.wrongPenalty ? -rec.value : 0;
+    const idx = rec.queue.indexOf(team);
+    if (idx > 0 && team !== rec.stealBy) p = Math.round((p * s.passRatio) / 10) * 10;
+    return v === 'ok' ? p : s.wrongPenalty ? -p : 0;
+  }
+  if (rec.kind === 'speed') {
+    if (rec.tiebreak) return 0;
+    return v === 'ok' ? s.speedPoints : s.wrongPenalty ? -Math.round(s.speedPoints / 2) : 0;
+  }
+  if (rec.kind === 'zoom') return v === 'ok' ? rec.buzzPts || 100 : 0;
+  if (rec.kind === 'final') {
+    const b = rec.bets?.[team] || 0;
+    return v === 'ok' ? b : -b;
+  }
+  return 0;
+}
+export function recDelta(m, rec, team) {
+  const after = rec === m.cur ? m.scores : rec.after;
+  return (after[team] || 0) - (rec.base[team] || 0);
+}
+export function overrideResult(g, key, team, v) {
+  const m = g.match;
+  const rec = m && recByKey(m, key);
+  if (!rec || !rec.base || !verdictKinds(rec) || !(team in m.scores)) return false;
+  const cur = rec === m.cur;
+  // الرهان الأخير قبل الكشف: نغيّر الحكم بس
+  if (rec.kind === 'final' && !rec.revealed) {
+    rec.result[team] = v === 'ok';
+    return true;
+  }
+  const old = recDelta(m, rec, team);
+  const nd = deltaFor(g, rec, team, v);
+  m.scores[team] += nd - old;
+  if (!cur) rec.after[team] += nd - old;
+  if (v === 'none') delete rec.result[team];
+  else rec.result[team] = v === 'ok';
+  if (v === 'ok' && rec.kind !== 'final') {
+    if (!rec.won || rec.won.team === team || rec.result[rec.won.team] !== true) rec.won = { team, pts: nd };
+  } else if (rec.won && rec.won.team === team) {
+    const other = Object.keys(rec.result).find((t) => rec.result[t] === true && t !== team);
+    rec.won = other ? { team: other, pts: deltaFor(g, rec, other, 'ok') } : null;
+  }
+  if (rec.kind === 'speed' && rec.tiebreak) {
+    if (v === 'ok') m.tieWinner = team;
+    else if (m.tieWinner === team) m.tieWinner = null;
+  }
+  return true;
+}
+export function verdictOf(rec, team) {
+  const r = rec.result?.[team];
+  return r === true ? 'ok' : r === false ? 'no' : 'none';
+}
+
+// تعديل جواب السؤال الحالي بعد ما صححه المقدّم في البنك
+export function refreshQuestion(g, nq) {
+  const cur = g.match?.cur;
+  if (!cur || !cur.q || cur.q.id !== nq.id) return false;
+  const q = cur.q;
+  q.text = nq.text;
+  if (q.type === 'mc' && nq.type === 'mc' && q._p && nq.choices.length === q._p.length) {
+    q.choices = q._p.map((i) => nq.choices[i]);
+    q.correct = q._p.indexOf(nq.answer ?? 0);
+    q.answerText = nq.choices[nq.answer ?? 0];
+  } else if (q.type === 'tf' && nq.type === 'tf') {
+    q.correct = nq.answer ? 0 : 1;
+    q.answerText = nq.answer ? 'صح' : 'خطأ';
+  } else if (q.type === 'order' && nq.type === 'order' && q._p && nq.items.length === q._p.length) {
+    q.items = q._p.map((i) => nq.items[i]);
+    q.correctOrder = nq.items.map((_, k) => q._p.indexOf(k));
+    q.answerText = nq.items.join(' ← ');
+  } else if (q.type === 'open' && nq.type === 'open') {
+    q.answerText = nq.answer;
+  } else return false;
+  // إعادة التصحيح التلقائي للإجابات المرسلة من الجوالات بعد الكشف
+  if (cur.revealed && verdictKinds(cur)) {
+    for (const [t, sub] of Object.entries(cur.subs || {})) {
+      const v = autoJudge(q, sub?.a);
+      if (v != null && verdictOf(cur, t) !== (v ? 'ok' : 'no')) overrideResult(g, 'cur', t, v ? 'ok' : 'no');
+    }
+  } else if (cur.kind === 'final' && cur.state === 'judge') {
+    for (const [t, sub] of Object.entries(cur.subs || {})) {
+      const v = autoJudge(q, sub?.a);
+      if (v != null) cur.result[t] = v;
+    }
+  }
+  return true;
 }

@@ -584,3 +584,26 @@ details.status summary::-webkit-details-marker { display: none; }
 .result-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .result-ring circle { fill: none; stroke-width: 10; stroke-linecap: round; }
 .result-ring .rv { font-size: 44px; font-weight: 700; font-family: var(--display); color: var(--gold); }
+
+/* منتقي نقطة التقريب */
+.zdot { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; background: var(--gold); box-shadow: 0 0 0 3px rgba(0,0,0,.35), 0 0 18px var(--gold); pointer-events: none; }
+.zprev { width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
+.zprev img { width: 100%; height: 100%; object-fit: contain; }
+.ctl-tools .btn.dim { opacity: .45; }
+
+/* شاشة الانتظار برموز المسح */
+.qr-lobby { gap: 10px; justify-content: flex-start; padding-top: 34px; }
+.qr-head { text-align: center; }
+.qr-head .sub { margin-top: -6px; }
+.qr-hint { font-size: 24px; color: var(--muted); }
+.qr-grid { display: grid; gap: 16px 18px; justify-content: center; margin-top: 8px; }
+.qr-card { background: color-mix(in srgb, var(--c) 10%, var(--card)); border: 2px solid color-mix(in srgb, var(--c) 60%, transparent); border-radius: 22px; padding: 10px 12px 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; box-shadow: var(--shadow-s); }
+.qr-card.on { border-color: var(--ok); }
+.qr-name { font-size: 22px; font-weight: 700; font-family: var(--display); display: flex; align-items: center; gap: 8px; max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qr-name span { font-size: 28px; }
+.qr-img { background: #fff; border-radius: 12px; padding: 6px; box-sizing: content-box; }
+.qr-img svg { display: block; width: 100%; height: 100%; }
+.qr-ok { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--ok); font-size: 24px; }
+.qr-ok span { font-size: 64px; }
+.qr-mini { background: #fff; border-radius: 10px; padding: 6px; width: 132px; height: 132px; flex: 0 0 auto; }
+.qr-mini svg { width: 100%; height: 100%; display: block; }
