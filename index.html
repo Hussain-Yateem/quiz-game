@@ -6,6 +6,13 @@
   <meta name="theme-color" content="#0b1026">
   <title>تحدي الفرق</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏆</text></svg>">
+  <script>
+    (function () {
+      var t = localStorage.getItem('qg_theme');
+      if (t !== 'dark' && t !== 'light') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>

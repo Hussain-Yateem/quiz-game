@@ -1,11 +1,17 @@
 // منطق اللعبة: يعمل على جهاز المقدّم فقط، وهو المرجع الوحيد للحالة
 import { uid, shuffle, clone, rand } from './util.js';
+import { FLAGS, flagUrl, WORDS } from './questions.js';
 
-export const ROUND_NAMES = { board: 'لوحة الفئات', speed: 'جولة السرعة', final: 'الرهان الأخير' };
+export const ROUND_ORDER = ['board', 'order', 'zoom', 'charades', 'speed', 'final'];
+export const ROUND_NAMES = { board: 'لوحة الفئات', speed: 'جولة السرعة', final: 'الرهان الأخير', charades: 'مثّلها بدون كلام', zoom: 'الصورة المقرّبة', order: 'رتّب الأحداث' };
+export const ROUND_ICONS = { board: '🎯', speed: '⚡', final: '💰', charades: '🎭', zoom: '🔍', order: '🔢' };
 export const ROUND_DESC = {
   board: 'اختاروا الفئة والقيمة، وكل ما ارتفعت القيمة صعب السؤال',
   speed: 'أول فريق يضغط الزر يجاوب',
   final: 'راهنوا بجزء من نقاطكم على سؤال واحد',
+  charades: 'واحد يمثّل الكلمة بدون كلام، والفريق يخمّن قبل ما يخلص الوقت',
+  zoom: 'الصورة تبتعد شوي شوي، وكل ما خمّنتوا أبكر كانت النقاط أكثر',
+  order: 'كل الفرق ترتب في نفس الوقت، والأسرع والأدق ياخذ أكثر',
 };
 export const LIFELINES = {
   fifty: { name: 'حذف إجابتين', icon: '✂️' },
@@ -32,7 +38,17 @@ export function defaultSettings() {
     sounds: true,
     surprises: true,
     lifelines: { fifty: true, steal: true, double: true },
-    rounds: { board: true, speed: true, final: true },
+    rounds: { board: true, order: false, zoom: false, charades: false, speed: true, final: true },
+    wheel: false,
+    auto: false,
+    theme: 'dark',
+    charadesTime: 60,
+    charadesSkips: 3,
+    zoomCount: 4,
+    zoomTime: 20,
+    orderCount: 3,
+    orderTime: 45,
+    betTime: 25,
     boardRows: 5,
     boardCats: 6,
     speedCount: 5,
@@ -73,7 +89,9 @@ function catById(bank, id) {
   return bank.categories.find((c) => c.id === id);
 }
 
+const AUTO_TYPES = ['mc', 'tf', 'order'];
 function pickQuestion(g, bank, { cats, d, types }) {
+  if (g.settings.auto) types = (types || AUTO_TYPES).filter((t) => AUTO_TYPES.includes(t));
   const pool = [];
   for (const cid of cats) {
     const c = catById(bank, cid);
@@ -129,7 +147,7 @@ function autoJudge(q, a) {
 // ---------------- المباراة ----------------
 export function startMatch(g, bank, teamIds, tMatchId = null) {
   const s = g.settings;
-  const rounds = ['board', 'speed', 'final'].filter((r) => s.rounds[r]);
+  const rounds = ROUND_ORDER.filter((r) => s.rounds[r]);
   if (!rounds.length) rounds.push('board');
   const m = {
     id: uid('m'),
@@ -181,8 +199,14 @@ function setupRound(g, bank) {
   } else if (r === 'final') {
     const cats = g.categories.filter((c) => catById(bank, c));
     const cat = cats[rand(cats.length)];
-    const q = pickQuestion(g, bank, { cats: [cat], d: 3, types: ['mc', 'open', 'tf'] });
+    const q = pickQuestion(g, bank, { cats: [cat], d: 3, types: ['mc', 'open', 'tf'] }) || pickQuestion(g, bank, { cats, d: 3, types: ['mc', 'open', 'tf'] });
     m.cur = { kind: 'final', state: 'bet', q, bets: {}, subs: {}, result: {}, revealed: false, timer: null };
+  } else if (r === 'zoom') {
+    m.zoom = { left: g.settings.zoomCount, total: g.settings.zoomCount };
+  } else if (r === 'order') {
+    m.ord = { left: g.settings.orderCount, total: g.settings.orderCount };
+  } else if (r === 'charades') {
+    m.ch = { order: m.teams.slice(), ti: 0 };
   }
 }
 
@@ -190,6 +214,7 @@ export function beginRound(g) {
   const m = g.match;
   m.stage = 'play';
   if (m.rounds[m.ri] === 'board') m.cur = null;
+  if (m.rounds[m.ri] === 'final' && m.cur && g.settings.auto) timerStart(m.cur, g.settings.betTime);
 }
 
 export function roundDone(g) {
@@ -197,6 +222,9 @@ export function roundDone(g) {
   const r = m.rounds[m.ri];
   if (r === 'board') return m.board.cols.every((c) => c.cells.every((x) => x.used)) && !m.cur;
   if (r === 'speed') return m.speed.left <= 0 && !m.cur;
+  if (r === 'zoom') return m.zoom.left <= 0 && !m.cur;
+  if (r === 'order') return m.ord.left <= 0 && !m.cur;
+  if (r === 'charades') return m.ch.ti >= m.ch.order.length && !m.cur;
   if (r === 'final') return m.cur?.state === 'reveal';
   return true;
 }
@@ -255,6 +283,12 @@ export function pickCell(g, bank, ci, ri) {
   const cell = col?.cells[ri];
   if (!cell || cell.used) return false;
   const tt = turnTeam(m);
+  const sp = g.settings.wheel ? m.spin : null;
+  if (g.settings.wheel) {
+    if (!sp || sp.turn !== tt || Date.now() < sp.at + sp.dur) return false;
+    if (sp.res.type === 'lose') return false;
+    if (sp.res.type === 'cat' && sp.res.ci !== ci) return false;
+  }
   const cur = {
     kind: 'board',
     cell: [ci, ri],
@@ -278,8 +312,163 @@ export function pickCell(g, bank, ci, ri) {
   if (cell.s === 'all') cur.queue = [];
   else if (g.settings.passMode === 'all') cur.queue.push(...others);
   else if (g.settings.passMode === 'one') cur.queue.push(...others.slice(0, 1));
+  if (sp && sp.res.type === 'x2') cur.doubled = true;
+  m.spin = null;
   m.cur = cur;
   if (cur.state === 'answer') timerStart(cur, g.settings.answerTime);
+  return true;
+}
+
+// ---------- عجلة الحظ ----------
+export function wheelSegments(m) {
+  const cats = m.board.cols.map((c, ci) => ({ type: 'cat', ci, name: c.name, icon: c.icon, color: c.color })).filter((s) => m.board.cols[s.ci].cells.some((x) => !x.used));
+  return [...cats, { type: 'free', name: 'اختيار حر', icon: '🎯', color: '#d6b26e' }, { type: 'x2', name: 'نقاط مضاعفة', icon: '💥', color: '#e9b949' }, { type: 'lose', name: 'خسارة الدور', icon: '💨', color: '#7a7a86' }];
+}
+export function needsSpin(g) {
+  const m = g.match;
+  if (!g.settings.wheel || !m || m.stage !== 'play' || m.cur || m.rounds[m.ri] !== 'board') return false;
+  return !m.spin || m.spin.turn !== turnTeam(m);
+}
+export function spinWheel(g, team) {
+  const m = g.match;
+  if (!needsSpin(g)) return false;
+  const tt = turnTeam(m);
+  if (team && team !== tt) return false;
+  const segs = wheelSegments(m);
+  const idx = rand(segs.length);
+  const seg = 360 / segs.length;
+  const target = (360 - (idx * seg + seg / 2)) % 360;
+  const from = ((m.spinRot || 0) % 360 + 360) % 360;
+  const to = from + 360 * 6 + ((target - from + 360) % 360);
+  m.spinRot = to;
+  m.spin = { segs, idx, res: segs[idx], at: Date.now(), dur: 5000, turn: tt, from, to };
+  return true;
+}
+export function spinDone(m) {
+  return m.spin && Date.now() >= m.spin.at + m.spin.dur;
+}
+export function wheelLose(g) {
+  const m = g.match;
+  if (!m?.spin || m.spin.res.type !== 'lose') return false;
+  m.turn = (m.teams.indexOf(m.spin.turn) + 1) % m.teams.length;
+  m.spin = null;
+  return true;
+}
+
+// ---------- مثّلها بدون كلام ----------
+function nextWord(g) {
+  const all = WORDS.flatMap(([c, ws]) => ws.map((w) => [c, w]));
+  let pool = all.filter(([, w]) => !g.used['w:' + w]);
+  if (!pool.length) {
+    for (const [, w] of all) delete g.used['w:' + w];
+    pool = all;
+  }
+  const pick = pool[rand(pool.length)];
+  g.used['w:' + pick[1]] = true;
+  return pick;
+}
+export function charadesReady(g) {
+  const m = g.match;
+  if (m.cur || m.stage !== 'play' || m.ch.ti >= m.ch.order.length) return false;
+  m.cur = { kind: 'charades', state: 'ready', team: m.ch.order[m.ch.ti], word: null, wordCat: null, got: [], skipped: [], timer: null, revealed: false, result: {} };
+  return true;
+}
+export function charadesStart(g) {
+  const cur = g.match?.cur;
+  if (!cur || cur.kind !== 'charades' || cur.state !== 'ready') return false;
+  cur.state = 'play';
+  [cur.wordCat, cur.word] = nextWord(g);
+  timerStart(cur, g.settings.charadesTime);
+  return true;
+}
+export function charadesHit(g, team, ok) {
+  const m = g.match;
+  const cur = m?.cur;
+  if (!cur || cur.kind !== 'charades' || cur.state !== 'play') return false;
+  if (team && team !== cur.team) return false;
+  if (ok) {
+    cur.got.push(cur.word);
+    m.scores[cur.team] += 100;
+  } else {
+    if (cur.skipped.length >= g.settings.charadesSkips) return false;
+    cur.skipped.push(cur.word);
+  }
+  [cur.wordCat, cur.word] = nextWord(g);
+  cur.lastHit = { ok, at: Date.now() };
+  return true;
+}
+function charadesEnd(cur) {
+  cur.state = 'reveal';
+  cur.revealed = true;
+  cur.timer = null;
+  cur.won = { team: cur.team, pts: cur.got.length * 100 };
+}
+
+// ---------- الصورة المقرّبة ----------
+export const zoomElapsed = (z) => z.elapsed + (z.running ? Date.now() - z.start : 0);
+export const zoomPoints = (z) => Math.max(100, Math.round((500 * (1 - Math.min(1, zoomElapsed(z) / z.dur))) / 10) * 10);
+export function zoomShow(g, bank) {
+  const m = g.match;
+  if (m.cur || m.zoom.left <= 0) return false;
+  let q = null;
+  const imgPool = [];
+  for (const cid of g.categories) {
+    const c = catById(bank, cid);
+    if (c) for (const x of c.questions) if (x.image && (x.type === 'mc' || x.type === 'tf') && !g.used[x.id]) imgPool.push([x, cid]);
+  }
+  if (imgPool.length) {
+    const [x, cid] = imgPool[rand(imgPool.length)];
+    g.used[x.id] = true;
+    q = instQ(x, cid, bank);
+  } else {
+    let pool = FLAGS.filter(([c]) => !g.used['f:' + c]);
+    if (!pool.length) { FLAGS.forEach(([c]) => delete g.used['f:' + c]); pool = FLAGS; }
+    const [code, name] = pool[rand(pool.length)];
+    g.used['f:' + code] = true;
+    const others = shuffle(FLAGS.filter(([c]) => c !== code)).slice(0, 3).map(([, n]) => n);
+    q = instQ({ id: 'flag-' + code, type: 'mc', text: 'لمن هذا العلم؟', choices: [name, ...others], answer: 0, image: flagUrl(code), d: 2 }, null, bank);
+    q.catName = 'أعلام الدول';
+    q.catIcon = '🏳️';
+  }
+  m.cur = { kind: 'zoom', state: 'buzz', q, teams: m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, zoom: { start: Date.now(), dur: g.settings.zoomTime * 1000, elapsed: 0, running: true, fx: 25 + rand(50), fy: 25 + rand(50) } };
+  return true;
+}
+
+// ---------- رتّب الأحداث ----------
+export function orderShow(g, bank) {
+  const m = g.match;
+  if (m.cur || m.ord.left <= 0) return false;
+  const q = pickQuestion(g, bank, { cats: g.categories, types: ['order'] }) || pickQuestion(g, bank, { cats: bank.categories.map((c) => c.id), types: ['order'] });
+  if (!q) return false;
+  m.cur = { kind: 'order', state: 'answer', q, subs: {}, result: {}, cp: {}, pts: {}, revealed: false, timer: null };
+  timerStart(m.cur, g.settings.orderTime);
+  return true;
+}
+export function orderMark(g, team, full) {
+  const cur = g.match?.cur;
+  if (!cur || cur.kind !== 'order' || cur.state !== 'answer') return false;
+  if (full) cur.subs[team] = { a: cur.q.correctOrder.slice(), t: Date.now(), byHost: true };
+  else cur.subs[team] = { a: [], t: Date.now(), byHost: true };
+  if (g.match.teams.every((t) => cur.subs[t])) orderFinish(g);
+  return true;
+}
+export function orderFinish(g) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.kind !== 'order' || cur.state !== 'answer') return false;
+  const n = cur.q.correctOrder.length;
+  let firstFull = null;
+  for (const t of m.teams) {
+    const s = cur.subs[t];
+    const cp = s && Array.isArray(s.a) ? s.a.filter((v, i) => v === cur.q.correctOrder[i]).length : 0;
+    cur.cp[t] = cp;
+    cur.result[t] = cp === n;
+    cur.pts[t] = cp * 50 + (cp === n ? 100 : 0);
+    if (cp === n && (!firstFull || s.t < cur.subs[firstFull].t)) firstFull = t;
+  }
+  if (firstFull && m.teams.length > 1) { cur.pts[firstFull] += 50; cur.fastest = firstFull; }
+  for (const t of m.teams) m.scores[t] += cur.pts[t];
+  reveal(cur);
   return true;
 }
 
@@ -331,17 +520,17 @@ export function judge(g, ok) {
         timerStart(cur, g.settings.passTime);
       } else reveal(cur);
     }
-  } else if (cur.kind === 'speed') {
+  } else if (cur.kind === 'speed' || cur.kind === 'zoom') {
     const team = cur.active;
     cur.result[team] = ok;
     if (ok) {
-      const pts = cur.tiebreak ? 0 : g.settings.speedPoints;
+      const pts = cur.kind === 'zoom' ? cur.buzzPts : cur.tiebreak ? 0 : g.settings.speedPoints;
       m.scores[team] += pts;
       cur.won = { team, pts };
       if (cur.tiebreak) m.tieWinner = team;
       reveal(cur);
     } else {
-      if (g.settings.wrongPenalty && !cur.tiebreak) m.scores[team] -= Math.round(g.settings.speedPoints / 2);
+      if (g.settings.wrongPenalty && !cur.tiebreak && cur.kind === 'speed') m.scores[team] -= Math.round(g.settings.speedPoints / 2);
       cur.locked.push(team);
       cur.active = null;
       cur.subs = {};
@@ -353,6 +542,7 @@ export function judge(g, ok) {
       } else if (eligible.length) {
         cur.state = 'buzz';
         cur.timer = null;
+        if (cur.kind === 'zoom') { cur.zoom.start = Date.now(); cur.zoom.running = true; }
       } else reveal(cur);
     }
   }
@@ -362,11 +552,15 @@ function reveal(cur) {
   cur.state = 'reveal';
   cur.revealed = true;
   cur.timer = null;
+  if (cur.zoom) { cur.zoom.elapsed = zoomElapsed(cur.zoom); cur.zoom.running = false; }
 }
 
 export function revealNow(g) {
   const cur = g.match?.cur;
-  if (cur && cur.kind !== 'final') reveal(cur);
+  if (!cur || cur.kind === 'final') return;
+  if (cur.kind === 'order') return orderFinish(g);
+  if (cur.kind === 'charades') return charadesEnd(cur);
+  reveal(cur);
 }
 
 // للمقدّم: اختيار الخيار الذي قاله الفريق شفهياً
@@ -406,6 +600,18 @@ export function nextAfterReveal(g) {
     m.turn = (m.teams.indexOf(cur.queue[0] ?? turnTeam(m)) + 1) % m.teams.length;
     m.cur = null;
     if (m.board.cols.every((c) => c.cells.every((x) => x.used))) m.stage = 'roundEnd';
+  } else if (cur.kind === 'zoom') {
+    m.cur = null;
+    m.zoom.left--;
+    if (m.zoom.left <= 0) m.stage = 'roundEnd';
+  } else if (cur.kind === 'order') {
+    m.cur = null;
+    m.ord.left--;
+    if (m.ord.left <= 0) m.stage = 'roundEnd';
+  } else if (cur.kind === 'charades') {
+    m.cur = null;
+    m.ch.ti++;
+    if (m.ch.ti >= m.ch.order.length) m.stage = 'roundEnd';
   } else if (cur.kind === 'speed') {
     m.cur = null;
     if (cur.tiebreak) {
@@ -419,8 +625,16 @@ export function nextAfterReveal(g) {
 
 export function onTimeout(g) {
   const cur = g.match?.cur;
+  if (cur?.kind === 'zoom' && cur.state === 'buzz' && cur.zoom.running && zoomElapsed(cur.zoom) >= cur.zoom.dur) {
+    reveal(cur);
+    return true;
+  }
   if (!cur || !cur.timer || cur.timer.paused) return false;
   if (Date.now() < cur.timer.end) return false;
+  if (cur.kind === 'charades') { charadesEnd(cur); return true; }
+  if (cur.kind === 'order') { orderFinish(g); return true; }
+  if (cur.kind === 'zoom' && cur.state === 'answer') { judge(g, false); return true; }
+  if (cur.kind === 'final' && cur.state === 'bet') { finalShow(g); return true; }
   if (cur.kind === 'board') {
     if (cur.surprise === 'all') {
       finishAll(g);
@@ -459,6 +673,12 @@ export function submit(g, team, a) {
     return true;
   }
   if (cur.state !== 'answer') return false;
+  if (cur.kind === 'order') {
+    if (cur.subs[team]) return false;
+    cur.subs[team] = { a, t: Date.now() };
+    if (m.teams.every((t) => cur.subs[t])) orderFinish(g);
+    return true;
+  }
   if (cur.surprise === 'all') {
     if (cur.subs[team]) return false;
     cur.subs[team] = { a, t: Date.now() };
@@ -516,13 +736,18 @@ export function speedShow(g, bank, { tiebreak = false, teams = null } = {}) {
 
 export function buzz(g, team) {
   const cur = g.match?.cur;
-  if (!cur || cur.kind !== 'speed') return false;
+  if (!cur || (cur.kind !== 'speed' && cur.kind !== 'zoom')) return false;
   if (!cur.teams.includes(team) || cur.locked.includes(team) || cur.order.includes(team)) return false;
   if (cur.state !== 'buzz' && cur.state !== 'answer') return false;
   cur.order.push(team);
   if (cur.state === 'buzz') {
     cur.active = team;
     cur.state = 'answer';
+    if (cur.kind === 'zoom') {
+      cur.zoom.elapsed = zoomElapsed(cur.zoom);
+      cur.zoom.running = false;
+      cur.buzzPts = zoomPoints(cur.zoom);
+    }
     timerStart(cur, g.settings.speedTime);
   }
   return true;
@@ -851,6 +1076,10 @@ export function publicState(g) {
       passRatio: g.settings.passRatio,
       showAnswer: g.settings.showAnswer,
       speedPoints: g.settings.speedPoints,
+      auto: !!g.settings.auto,
+      wheel: !!g.settings.wheel,
+      theme: g.settings.theme || 'dark',
+      charadesSkips: g.settings.charadesSkips,
     },
     match: null,
   };

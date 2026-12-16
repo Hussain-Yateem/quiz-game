@@ -37,6 +37,15 @@ export const sfx = {
   surprise() { [392, 523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.12, { type: 'square', vol: 0.08, delay: i * 0.06 })); },
   timeup() { tone(300, 0.6, { type: 'square', vol: 0.12, slide: -150 }); },
   draw() { tone(700, 0.1, { type: 'triangle', slide: 400 }); },
+  spin() {
+    let t = 0;
+    for (let i = 0; i < 34; i++) {
+      t += 0.04 + (i / 34) ** 2.2 * 0.32;
+      if (t > 4.9) break;
+      tone(900 - i * 8, 0.04, { type: 'square', vol: 0.05, delay: t });
+    }
+    tone(660, 0.3, { type: 'triangle', delay: 5.05 });
+  },
   fanfare() {
     const n = [523, 523, 523, 659, 784, 659, 784, 1047];
     const d = [0, 0.15, 0.3, 0.45, 0.75, 0.95, 1.1, 1.3];

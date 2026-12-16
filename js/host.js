@@ -2,7 +2,10 @@
 import { $, $$, esc, ar, uid, clone, debounce, toast, copyText, arabicErr, TEAM_COLORS, TEAM_ICONS, CAT_ICONS, shuffle } from './util.js';
 import { rpc, joinRoom } from './net.js';
 import * as E from './engine.js';
-import { renderStage, tickTimers, viewKey } from './render.js';
+import { renderStage, tickTimers, viewKey, spinPhase } from './render.js';
+import { createStage } from './display.js';
+import { unlockAudio, setSound, sfx } from './sound.js';
+import { toggleTheme, themeIcon, applyTheme, getTheme } from './fx.js';
 
 const LS_TOKEN = 'qg_token';
 const LS_USER = 'qg_user';
@@ -75,15 +78,20 @@ function ago(d) {
 function homeView(params) {
   root.innerHTML = `
   <div class="app">
-    <div class="hero"><div class="logo">🏆</div><h1>تحدي الفرق</h1><p>مسابقات جماعية بين الفرق</p></div>
-    <div class="card stack" style="margin-top:20px">
+    <div class="row" style="justify-content:flex-end"><button class="theme-btn" id="themeBtn">${themeIcon()}</button></div>
+    <div class="hero" style="padding-top:10px"><div class="logo">🏆</div><h1>تحدي الفرق</h1><p>مسابقات جماعية بين الفرق</p></div>
+    <div class="mode-cards">
+      <a class="mode-card" href="?solo"><div class="mi">🧠</div><div class="mt">العب لوحدك</div><div class="md">أسئلة سريعة بنقاط وسلسلة</div></a>
+      <div class="mode-card" id="goHost"><div class="mi">🏆</div><div class="mt">سوّ مسابقة</div><div class="md">فرق وبطولات، بمقدّم أو تلقائي</div></div>
+    </div>
+    <div class="card stack" style="margin-top:16px">
       <h2 style="margin:0">دخول برمز المسابقة</h2>
       <p class="muted" style="margin:0">للمشاركين وشاشة العرض</p>
       <input type="text" id="joinCode" placeholder="ABC123" dir="ltr" style="text-transform:uppercase;text-align:center;font-size:22px;letter-spacing:4px" maxlength="8">
       <button class="btn primary wide" id="joinBtn">دخول</button>
       <div id="joinOut"></div>
     </div>
-    <div class="card stack" style="margin-top:16px">
+    <div class="card stack" style="margin-top:16px" id="hostCard">
       <h2 style="margin:0">للمقدّم</h2>
       <div class="seg" id="authSeg"><button class="on" data-m="login">تسجيل الدخول</button><button data-m="reg">حساب جديد</button></div>
       <div id="regOnly" class="hidden">
@@ -99,6 +107,8 @@ function homeView(params) {
   </div>`;
   let mode = 'login';
   $('#forgot').classList.remove('hidden');
+  $('#themeBtn').onclick = () => { toggleTheme(); $('#themeBtn').textContent = themeIcon(); };
+  $('#goHost').onclick = () => { $('#hostCard').scrollIntoView({ behavior: 'smooth' }); setTimeout(() => $('#u').focus(), 400); };
   $('#authSeg').onclick = (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -176,8 +186,9 @@ async function dashboard(tab = 'games') {
   ];
   if (isAdmin()) tabs.push(['admin', `🛡️ الإدارة${me.pending ? ` <span class="pill">${ar(me.pending)}</span>` : ''}`]);
   shell('تحدي الفرق', `<div class="tabs seg">${tabs.map(([k, v]) => `<button data-t="${k}" class="${tab === k ? 'on' : ''}">${v}</button>`).join('')}</div><div id="tabBody"><div class="spinner"></div></div>`, {
-    right: `<span class="muted" style="font-size:13px">${esc(me.name)}${me.role !== 'host' ? ` <span class="role-badge r-${me.role}">${ROLE_NAMES[me.role]}</span>` : ''}</span>`,
+    right: `<span class="muted" style="font-size:13px">${esc(me.name)}${me.role !== 'host' ? ` <span class="role-badge r-${me.role}">${ROLE_NAMES[me.role]}</span>` : ''}</span><button class="theme-btn" id="themeBtn">${themeIcon()}</button>`,
   });
+  $('#themeBtn').onclick = () => { toggleTheme(); $('#themeBtn').textContent = themeIcon(); };
   $('.tabs').onclick = (e) => {
     const b = e.target.closest('button');
     if (b) {
@@ -201,7 +212,7 @@ async function gamesTab() {
     return;
   }
   body.innerHTML = `
-    <button class="btn primary wide big" id="newBtn">➕ مسابقة جديدة</button>
+    <div class="grid2"><button class="btn primary big" id="newBtn">➕ مسابقة جديدة</button><a class="btn big" href="?solo">🧠 العب لوحدك</a></div>
     <div style="margin-top:16px">${list.length ? '' : '<p class="muted" style="text-align:center">ما عندك مسابقات للحين</p>'}
     ${list
       .map(
@@ -840,19 +851,25 @@ function settingsForm(s) {
     const v = path.split('.').reduce((o, k) => o[k], s);
     return `<label class="switch"><span>${label}</span><input type="checkbox" data-sw="${path}" ${v ? 'checked' : ''}></label>`;
   };
-  return `<h3 style="margin:0 0 6px">الجولات</h3>
-    ${sw('rounds.board', '🟦 لوحة الفئات')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
-    <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>
-    <h3 style="margin:20px 0 6px">الوقت والتحويل</h3>
-    <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
+  s.rounds = { board: false, order: false, zoom: false, charades: false, speed: false, final: false, ...s.rounds };
+  return `<h3 style="margin:0 0 6px">طريقة اللعب</h3>
+    <div class="seg" data-seg="auto"><button data-v="0" class="${!s.auto ? 'on' : ''}">🎙️ بمقدّم</button><button data-v="1" class="${s.auto ? 'on' : ''}">🤖 تلقائي بدون مقدّم</button></div>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">${s.auto ? 'كل شي يمشي لحاله: الفرق تختار وتجاوب من جوالاتها، والتصحيح تلقائي. الأسئلة المفتوحة ما تنستخدم في هالوضع.' : 'المقدّم يتحكم بكل خطوة من جواله أو اللابتوب.'}</p>
+    <label class="f">مظهر شاشة العرض</label>
+    <div class="seg" data-seg="theme"><button data-v="dark" class="${s.theme !== 'light' ? 'on' : ''}">🌙 داكن</button><button data-v="light" class="${s.theme === 'light' ? 'on' : ''}">☀️ فاتح</button></div>
+    <h3 style="margin:22px 0 6px">الجولات</h3>
+    ${sw('rounds.board', '🎯 لوحة الفئات')}${sw('wheel', '🎡 عجلة الحظ في لوحة الفئات')}${sw('rounds.order', '🔢 رتّب الأحداث')}${sw('rounds.zoom', '🔍 الصورة المقرّبة')}${sw('rounds.charades', '🎭 مثّلها بدون كلام')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
+    <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>
+    <h3 style="margin:22px 0 6px">الوقت والتحويل</h3>
+    <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('orderTime', 'وقت الترتيب', [20, 30, 45, 60, 90])}${num('zoomTime', 'مدة ابتعاد الصورة', [10, 15, 20, 30])}${num('charadesTime', 'وقت التمثيل لكل فريق', [30, 45, 60, 90, 120])}${num('charadesSkips', 'مرات التخطي في التمثيل', [0, 1, 2, 3, 5])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
     <label class="f">إذا أخطأ الفريق أو انتهى وقته</label>
     <div class="seg" data-seg="passMode"><button data-v="all" class="${s.passMode === 'all' ? 'on' : ''}">يدور على الكل</button><button data-v="one" class="${s.passMode === 'one' ? 'on' : ''}">لفريق واحد</button><button data-v="none" class="${s.passMode === 'none' ? 'on' : ''}">بدون تحويل</button></div>
     <label class="f">نقاط السؤال المحوَّل</label>
     <div class="seg" data-seg="passRatio"><button data-v="1" class="${s.passRatio === 1 ? 'on' : ''}">كاملة</button><button data-v="0.5" class="${s.passRatio === 0.5 ? 'on' : ''}">النصف</button></div>
-    <h3 style="margin:20px 0 6px">وسائل المساعدة</h3>
+    <h3 style="margin:22px 0 6px">وسائل المساعدة</h3>
     ${sw('lifelines.fifty', '✂️ حذف إجابتين')}${sw('lifelines.steal', '🕵️ سرقة السؤال')}${sw('lifelines.double', '💥 مضاعفة النقاط')}
-    <h3 style="margin:20px 0 6px">خيارات أخرى</h3>
-    ${sw('surprises', '🎁 بطاقات مفاجأة في اللوحة')}${sw('wrongPenalty', '➖ خصم نقاط على الإجابة الخطأ')}${sw('showAnswer', '✅ إظهار الإجابة الصحيحة بعد كل سؤال')}${sw('phones', '📱 الفرق تجاوب من جوالاتها')}${sw('sounds', '🔊 المؤثرات الصوتية')}`;
+    <h3 style="margin:22px 0 6px">خيارات أخرى</h3>
+    ${sw('surprises', '🎁 بطاقات مفاجأة في اللوحة')}${sw('wrongPenalty', '➖ خصم نقاط على الإجابة الخطأ')}${sw('showAnswer', '✅ إظهار الإجابة الصحيحة بعد كل سؤال')}${s.auto ? '' : sw('phones', '📱 الفرق تجاوب من جوالاتها')}${sw('sounds', '🔊 المؤثرات الصوتية')}`;
 }
 
 function bindSettings(box, s) {
@@ -867,8 +884,10 @@ function bindSettings(box, s) {
     const b = e.target.closest('button');
     if (!b) return;
     const k = seg.dataset.seg;
-    s[k] = k === 'passRatio' ? Number(b.dataset.v) : b.dataset.v;
+    s[k] = k === 'passRatio' ? Number(b.dataset.v) : k === 'auto' ? b.dataset.v === '1' : b.dataset.v;
+    if (k === 'auto' && s.auto) s.phones = true;
     seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    if (k === 'auto') { box.innerHTML = settingsForm(s); bindSettings(box, s); }
   }));
 }
 
@@ -902,13 +921,15 @@ async function gameView(code, openLinks) {
     if (connected) broadcast(true);
   });
   root.innerHTML = `
-  <div class="topbar"><div class="in"><button class="btn small ghost" id="backBtn">→</button><span class="conn" id="connDot"></span><h1>${esc(G.title)}</h1><span class="code" dir="ltr">${code}</span></div></div>
+  <div class="topbar"><div class="in"><button class="btn small ghost" id="backBtn">→</button><span class="conn" id="connDot"></span><h1>${esc(G.title)}</h1><span class="code" dir="ltr">${code}</span><button class="theme-btn" id="themeBtn">${themeIcon()}</button></div></div>
   <div class="app">
     <div class="row" style="margin-bottom:12px">
       <button class="btn small ghost grow" id="linksBtn">🔗 الروابط</button>
       <button class="btn small ghost grow" id="screensBtn">📺 الشاشة</button>
       <button class="btn small ghost grow" id="setBtn">⚙️ الإعدادات</button>
     </div>
+    ${G.settings.auto ? `<div class="auto-banner" style="margin-bottom:12px"><span style="font-size:22px">🤖</span><div class="grow"><b>الوضع التلقائي</b><div class="muted" style="font-size:13px">افتح الشاشة الكاملة على التلفزيون، واللعبة تمشي لحالها</div></div></div>` : ''}
+    <button class="btn primary wide" id="fullBtn" style="margin-bottom:12px">📺 فتح الشاشة الكاملة على هذا الجهاز</button>
     <div id="previewBox" class="${showPreview ? '' : 'hidden'}" style="margin-bottom:12px"><div class="preview-wrap" id="pw"><div class="stage no-anim" id="pstage"></div></div></div>
     <div id="ctl" class="ctl"></div>
   </div>`;
@@ -916,6 +937,8 @@ async function gameView(code, openLinks) {
   $('#linksBtn').onclick = linksSheet;
   $('#setBtn').onclick = settingsSheet;
   $('#screensBtn').onclick = screensSheet;
+  $('#fullBtn').onclick = openFullStage;
+  $('#themeBtn').onclick = () => { toggleTheme(); $('#themeBtn').textContent = themeIcon(); };
   $('#ctl').addEventListener('click', onCtlClick);
   window.addEventListener('resize', fitPreview);
   setInterval(loop, 250);
@@ -927,6 +950,7 @@ async function gameView(code, openLinks) {
 
 function commit() {
   G.seq++;
+  if (fullStage) { fullStage.apply(E.publicState(G)); updateFsAction(); }
   try { localStorage.setItem('qg_game_' + G.code, JSON.stringify(G)); } catch {}
   broadcast(true);
   saveRemote();
@@ -978,6 +1002,17 @@ function onRoom(event, p) {
       if (m && !m.cur && m.stage === 'play' && m.rounds[m.ri] === 'board' && E.turnTeam(m) === t) changed = E.pickCell(G, bank, p.ci, p.ri);
       break;
     }
+    case 'spin':
+      changed = E.spinWheel(G, t);
+      break;
+    case 'chstart': {
+      const c = G.match?.cur;
+      if (c?.kind === 'charades' && c.team === t) changed = E.charadesStart(G);
+      break;
+    }
+    case 'chhit':
+      changed = E.charadesHit(G, t, !!p.ok);
+      break;
   }
   if (changed) commit();
 }
@@ -989,13 +1024,148 @@ function updateOnline() {
   });
 }
 
+let lastSpinPhase = '';
 function loop() {
   if (!G) return;
-  if (E.onTimeout(G)) commit();
+  if (!apPaused && E.onTimeout(G)) commit();
+  if (G.settings.auto && !apPaused) autopilot();
   const ctl = $('#ctl');
   if (ctl) tickTimers(ctl);
   const ps = $('#pstage');
   if (ps && showPreview) tickTimers(ps);
+  if (fullStage) fullStage.tick(onTickSound);
+  const sph = G.match ? (spinPhase({ ...E.publicState(G), _off: 0 }) || '') + (G.match.spin ? E.spinDone(G.match) : '') : '';
+  if (sph !== lastSpinPhase) { lastSpinPhase = sph; renderCtl(); }
+}
+
+// ---------- الوضع التلقائي ----------
+let apSig = '';
+let apAt = 0;
+let apPaused = false;
+function apSignature() {
+  const m = G.match;
+  const c = m?.cur;
+  return [G.screen?.kind, m?.id, m?.stage, m?.ri, c?.kind, c?.state, c?.q?.id, c?.team, c?.order?.length, m?.speed?.left, m?.zoom?.left, m?.ord?.left, m?.ch?.ti, m?.spin?.at, G.tournament?.drawn, G.history.length].join('|');
+}
+function autopilot() {
+  const sig = apSignature();
+  const now = Date.now();
+  if (sig !== apSig) { apSig = sig; apAt = now; }
+  const el = now - apAt;
+  const m = G.match;
+  const c = m?.cur;
+  const t = G.tournament;
+  let did = false;
+  const act = (fn) => { fn(); did = true; };
+  const sk = G.screen?.kind;
+  if (!m) {
+    if (sk === 'draw' && t && t.drawn < t.drawOrder.length && el > 1300) act(() => E.drawRevealMore(G, 1));
+    else if (sk === 'draw' && t && t.drawn >= t.drawOrder.length && el > 4500) act(() => (G.screen = { kind: t.format === 'league' ? 'standings' : 'bracket' }));
+    else if (sk === 'result' && t && el > 7000) act(() => (G.screen = { kind: t.champion ? 'podium' : t.format === 'league' ? 'standings' : 'bracket' }));
+    else if (t && !t.champion && (sk === 'bracket' || sk === 'standings') && el > 15000 && E.nextTournamentMatch(G)) act(() => E.startTournamentMatch(G, bank));
+  } else if (m.stage === 'intro') {
+    if (el > 4500) act(() => E.beginRound(G));
+  } else if (m.stage === 'done') {
+    if (E.needsTiebreak(m)) { if (el > 3500) act(() => E.startTiebreak(G, bank)); }
+    else if (el > 4000) act(() => E.finishMatch(G));
+  } else if (m.stage === 'roundEnd' && (!c || c.state === 'reveal')) {
+    if (el > 5500) act(() => E.nextRound(G, bank));
+  } else if (m.stage === 'play') {
+    const r = m.rounds[m.ri];
+    if (!c) {
+      if (r === 'board' && m.spin && m.spin.res.type === 'lose' && E.spinDone(m) && el > m.spin.dur + 2500) act(() => E.wheelLose(G));
+      else if (r === 'speed' && el > 2500) act(() => E.speedShow(G, bank));
+      else if (r === 'zoom' && el > 2500) act(() => E.zoomShow(G, bank));
+      else if (r === 'order' && el > 2500) act(() => E.orderShow(G, bank));
+      else if (r === 'charades' && el > 1500) act(() => E.charadesReady(G));
+    } else if (c.state === 'surprise' && el > 3500) act(() => E.continueSurprise(G));
+    else if (c.state === 'reveal' && c.kind !== 'final' && el > (c.kind === 'charades' || c.kind === 'order' ? 7000 : 5000)) act(() => E.nextAfterReveal(G));
+    else if (c.kind === 'speed' && c.state === 'buzz' && el > 15000) act(() => E.revealNow(G));
+    else if (c.kind === 'charades' && c.state === 'ready' && el > 20000) act(() => E.charadesStart(G));
+    else if (c.kind === 'final' && c.state === 'judge' && el > 2500) act(() => E.finalReveal(G));
+  }
+  if (did) commit();
+}
+
+// الإجراء الرئيسي اللي يحتاج إنسان (يظهر على الشاشة الكاملة)
+function primaryAction() {
+  const t = G.tournament;
+  if (G.match) return null;
+  if (G.mode === 'quick') return { label: G.history.length ? '▶ مباراة جديدة' : '▶ ابدأ المباراة', run: () => E.startMatch(G, bank, G.teams.map((x) => x.id)) };
+  if (!t.drawDone) return { label: '🎲 ابدأ القرعة', run: () => E.doDraw(G) };
+  if (t.drawn < t.drawOrder.length) return G.settings.auto ? null : { label: '🎯 اسحب التالي', run: () => E.drawRevealMore(G, 1) };
+  if (t.champion) return G.screen?.kind === 'podium' ? null : { label: '🏆 منصة التتويج', run: () => (G.screen = { kind: 'podium' }) };
+  const nx = E.nextTournamentMatch(G);
+  return nx ? { label: '▶ ابدأ المباراة التالية', run: () => E.startTournamentMatch(G, bank, nx.id) } : null;
+}
+
+// ---------- الشاشة الكاملة على جهاز المقدّم ----------
+let fullStage = null;
+let lastSecSound = null;
+function onTickSound(secs) {
+  if (secs === lastSecSound) return;
+  lastSecSound = secs;
+  if (secs <= 5 && secs > 0) sfx.urgent();
+  else if (secs === 0) sfx.timeup();
+}
+function openFullStage() {
+  unlockAudio();
+  setSound(G.settings.sounds !== false);
+  const wrap = document.createElement('div');
+  wrap.className = 'display-root';
+  wrap.id = 'fullStage';
+  wrap.style.zIndex = '45';
+  wrap.innerHTML = `<div class="stage" id="fstage"></div>
+    <div class="stage-tools" style="opacity:.35">
+      <button class="theme-btn" data-fs="exit" title="رجوع للتحكم">✕</button>
+      <button class="theme-btn" data-fs="pause" title="إيقاف مؤقت">${apPaused ? '▶' : '⏸'}</button>
+      <button class="theme-btn" data-fs="skip" title="تخطي">⏭</button>
+      <button class="theme-btn" data-fs="full" title="ملء الشاشة">⛶</button>
+    </div>
+    <div id="fsAction" style="position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:46"></div>`;
+  document.body.appendChild(wrap);
+  applyTheme(G.settings.theme || 'dark');
+  const stage = $('#fstage', wrap);
+  const fit = () => {
+    const sc = Math.min(innerWidth / 1600, innerHeight / 900);
+    stage.style.transform = `translate(${(innerWidth - 1600 * sc) / 2}px, ${(innerHeight - 900 * sc) / 2}px) scale(${sc})`;
+  };
+  fit();
+  addEventListener('resize', fit);
+  fullStage = createStage(stage);
+  fullStage.apply(E.publicState(G));
+  updateFsAction();
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  wrap.onclick = (e) => {
+    const b = e.target.closest('[data-fs]');
+    const a = e.target.closest('[data-fsa]');
+    if (a) { const pa = primaryAction(); if (pa) { pa.run(); commit(); } return; }
+    if (!b) return;
+    const k = b.dataset.fs;
+    if (k === 'exit') {
+      fullStage = null;
+      wrap.remove();
+      applyTheme(getTheme());
+      if (document.fullscreenElement) document.exitFullscreen?.();
+    } else if (k === 'full') document.documentElement.requestFullscreen?.().catch(() => {});
+    else if (k === 'pause') {
+      apPaused = !apPaused;
+      if (apPaused) E.timerPause(G); else E.timerResume(G);
+      b.textContent = apPaused ? '▶' : '⏸';
+      commit();
+    } else if (k === 'skip') {
+      const c = G.match?.cur;
+      if (c && c.state === 'reveal') E.nextAfterReveal(G);
+      else if (c) E.revealNow(G);
+      commit();
+    }
+  };
+}
+function updateFsAction() {
+  const box = $('#fsAction');
+  if (!box) return;
+  const pa = primaryAction();
+  box.innerHTML = pa ? `<button class="btn primary big" data-fsa style="min-width:320px">${pa.label}</button>` : '';
 }
 
 function fitPreview() {
@@ -1115,12 +1285,34 @@ function matchCtl(m) {
     main = `<div class="status">${head}<h3>انتهت الجولة</h3></div><div class="btns">${btn('nextRound', m.ri < m.rounds.length - 1 ? '⏭ الجولة التالية: ' + E.ROUND_NAMES[m.rounds[m.ri + 1]] : '🏁 إنهاء المباراة', 'primary big full')}</div>`;
   } else if (!c && r === 'board') {
     const tt = E.turnTeam(m);
-    main = `<div class="status">${head}<div style="margin:8px 0">الدور: ${chip(tt)} <span class="muted" style="font-size:13px">${G.settings.phones ? '(يقدر يختار من جواله)' : ''}</span></div>
-      <div class="host-board" style="grid-template-columns:repeat(${m.board.cols.length},1fr)">${m.board.cols.map((col, ci) => `<div class="hb-col"><div class="hb-head">${esc(col.icon)}<br>${esc(col.name)}</div>${col.cells.map((cell, ri) => `<button class="${cell.used ? 'used' : ''} ${cell.s ? 'sur' : ''}" data-a="pick" data-x="${ci}|${ri}">${ar(cell.v)}</button>`).join('')}</div>`).join('')}</div>
+    const wheel = G.settings.wheel;
+    const sp = wheel && m.spin && m.spin.turn === tt ? m.spin : null;
+    const spinning = sp && !E.spinDone(m);
+    let wheelHtml = '';
+    if (wheel && !sp) wheelHtml = `<div class="btns" style="margin:8px 0">${btn('spin', '🎡 دوّر العجلة', 'primary full')}</div><p class="muted" style="font-size:13px;margin:0">${G.settings.phones ? 'أو الفريق يدوّرها من جواله' : ''}</p>`;
+    else if (spinning) wheelHtml = '<p>🎡 العجلة تدور...</p>';
+    else if (sp) wheelHtml = `<p>🎡 النتيجة: <b>${sp.res.type === 'cat' ? esc(sp.res.icon + ' ' + sp.res.name) : { free: '🎯 اختيار حر', x2: '💥 نقاط مضاعفة', lose: '💨 خسارة الدور' }[sp.res.type]}</b></p>${sp.res.type === 'lose' ? `<div class="btns">${btn('wheelLose', 'الدور للفريق التالي ←', 'primary full')}</div>` : ''}`;
+    const canPick = !wheel || (sp && !spinning && sp.res.type !== 'lose');
+    const onlyCi = sp && sp.res.type === 'cat' ? sp.res.ci : null;
+    main = `<div class="status">${head}<div style="margin:8px 0">الدور: ${chip(tt)} <span class="muted" style="font-size:13px">${G.settings.phones ? '(يقدر يختار من جواله)' : ''}</span></div>${wheelHtml}
+      ${canPick ? `<div class="host-board" style="grid-template-columns:repeat(${m.board.cols.length},1fr)">${m.board.cols.map((col, ci) => `<div class="hb-col"><div class="hb-head">${esc(col.icon)}<br>${esc(col.name)}</div>${col.cells.map((cell, ri) => `<button class="${cell.used ? 'used' : ''} ${cell.s ? 'sur' : ''} ${onlyCi != null && onlyCi !== ci ? 'dim' : ''}" data-a="pick" data-x="${ci}|${ri}">${ar(cell.v)}</button>`).join('')}</div>`).join('')}</div>` : ''}
       <div class="row" style="margin-top:10px"><span class="muted" style="font-size:13px">غيّر الدور:</span>${m.teams.map((id, i) => (id === tt ? '' : btn('setTurn', esc(T(id).name), 'small ghost', i))).join('')}</div></div>
       <div class="btns">${btn('endRound', 'إنهاء الجولة الحين', 'ghost full')}</div>`;
   } else if (!c && r === 'speed') {
     main = `<div class="status">${head}<p>باقي ${ar(m.speed.left)} أسئلة</p></div><div class="btns">${btn('speedShow', '⚡ اعرض السؤال', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
+  } else if (!c && r === 'zoom') {
+    main = `<div class="status">${head}<p>باقي ${ar(m.zoom.left)} صور</p></div><div class="btns">${btn('zoomShow', '🔍 اعرض الصورة', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
+  } else if (!c && r === 'order') {
+    main = `<div class="status">${head}<p>باقي ${ar(m.ord.left)} أسئلة</p></div><div class="btns">${btn('orderShow', '🔢 اعرض سؤال الترتيب', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
+  } else if (!c && r === 'charades') {
+    const nextT = m.ch.order[m.ch.ti];
+    main = `<div class="status">${head}<p>الدور الجاي: ${chip(nextT)}</p></div><div class="btns">${btn('chReady', '🎭 جهّز الفريق', 'primary big full')}${btn('endRound', 'إنهاء الجولة', 'ghost full')}</div>`;
+  } else if (c?.kind === 'charades') {
+    main = charadesCtl(m, c, head);
+  } else if (c?.kind === 'zoom') {
+    main = speedCtl(m, c, head);
+  } else if (c?.kind === 'order') {
+    main = orderCtl(m, c, head);
   } else if (c?.state === 'surprise') {
     const s = E.SURPRISES[c.surprise];
     main = `<div class="status">${head}<h3>${s.icon} ${s.name}</h3><p>${s.desc}</p><div>الفريق: ${chip(c.queue[0] || E.turnTeam(m))}</div></div><div class="btns">${btn('contSurprise', 'متابعة ←', 'primary big full')}</div>`;
@@ -1132,6 +1324,25 @@ function matchCtl(m) {
     main = finalCtl(m, c, head);
   }
   return main + scoresCtl(m) + `<div class="btns">${btn('abandon', '✖ إلغاء المباراة', 'ghost small full')}</div>`;
+}
+
+function charadesCtl(m, c, head) {
+  if (c.state === 'ready') return `<div class="status">${head}<h3>🎭 دور ${esc(T(c.team).name)}</h3><p class="muted">الفريق يختار الممثل، وياخذ جوال الفريق. يقدرون يبدون من الجوال أو من هنا.</p></div><div class="btns">${btn('chStart', '▶ ابدأ الوقت', 'primary big full')}</div>`;
+  if (c.state === 'reveal') return `<div class="status">${head}<h3>${esc(T(c.team).name)}: +${ar(c.got.length * 100)}</h3><div>${c.got.map((w) => `✅ ${esc(w)}`).join('، ') || '—'}</div><div class="muted">${c.skipped.map((w) => `⏭ ${esc(w)}`).join('، ')}</div></div><div class="btns">${btn('next', 'التالي ←', 'primary big full')}</div>`;
+  const left = (G.settings.charadesSkips ?? 3) - c.skipped.length;
+  return `<div class="status">${head}<div>يمثّل: ${chip(c.team)}</div><div class="ans-host" style="font-size:26px;text-align:center">${esc(c.word)}<div class="muted" style="font-size:13px;font-weight:400">${esc(c.wordCat)}</div></div><div style="margin-top:10px">${hostTimer(c)}</div><p class="muted">صح: ${ar(c.got.length)}</p></div>
+    <div class="btns">${btn('chHit', '✓ خمّنوها', 'ok big', '1')}${btn('chHit', `تخطي (${ar(left)})`, 'big', '0')}${btn('revealNow', 'إنهاء دور الفريق', 'ghost full')}</div>`;
+}
+
+function orderCtl(m, c, head) {
+  const q = c.q;
+  if (c.state === 'reveal') {
+    const n = q.items.length;
+    return `<div class="status">${head}${questionHost(c)}${m.teams.map((id) => `<div class="row between" style="margin-top:6px">${chip(id)}<span>${ar(c.cp[id] || 0)}/${ar(n)}${c.fastest === id ? ' ⚡' : ''}</span><b>+${ar(c.pts[id] || 0)}</b></div>`).join('')}</div><div class="btns">${btn('next', 'التالي ←', 'primary big full')}</div>`;
+  }
+  return `<div class="status">${head}${questionHost(c)}<div style="margin-top:10px">${hostTimer(c)}</div></div>
+    <div class="status"><h3>الفرق</h3>${m.teams.map((id) => `<div class="row between" style="margin-top:8px">${chip(id)}${c.subs[id] ? '<span class="muted">📱 رتّب</span>' : `<span>${btn('ordMark', '✅ صح كامل', 'small ghost', id + '|1')}${btn('ordMark', '❌', 'small ghost', id + '|0')}</span>`}</div>`).join('')}</div>
+    <div class="btns">${btn('revealNow', 'إنهاء واحسب النقاط', 'primary big full')}</div>`;
 }
 
 function boardQCtl(m, c, head) {
@@ -1242,6 +1453,14 @@ function onCtlClick(e) {
     case 'allJudge': E.judgeAllTeam(G, x1, x2 === '1'); break;
     case 'finishAll': E.finishAll(G); break;
     case 'speedShow': if (!E.speedShow(G, bank)) return toast('ما فيه أسئلة', 'bad'); break;
+    case 'zoomShow': if (!E.zoomShow(G, bank)) return toast('ما فيه صور', 'bad'); break;
+    case 'orderShow': if (!E.orderShow(G, bank)) return toast('ما فيه أسئلة ترتيب في الفئات المختارة', 'bad'); break;
+    case 'ordMark': E.orderMark(G, x1, x2 === '1'); break;
+    case 'chReady': E.charadesReady(G); break;
+    case 'chStart': E.charadesStart(G); break;
+    case 'chHit': if (!E.charadesHit(G, null, x === '1')) return toast('خلصت مرات التخطي', 'bad'); break;
+    case 'spin': E.spinWheel(G, null); break;
+    case 'wheelLose': E.wheelLose(G); break;
     case 'hostBuzz': E.buzz(G, x); break;
     case 'betAdj': {
       const cur = m.cur;

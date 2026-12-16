@@ -170,6 +170,9 @@ const mockRpc = {
   },
   qg_game_host(d, { p_token, p_code }) { const h = mHost(d, p_token); const g = d.games[p_code]; return g && g.host === h.id ? g.hostState : null; },
   qg_game_delete(d, { p_token, p_code }) { const h = mHost(d, p_token); if (d.games[p_code]?.host === h.id) delete d.games[p_code]; },
+  qg_public_bank(d) {
+    return { categories: Object.values(d.cats).filter((c) => c.scope === 'public').sort((a, b) => a.sort - b.sort).map((c) => ({ id: c.id, name: c.name, icon: c.icon, color: c.color, questions: Object.values(d.qs).filter((q) => q.cat === c.id && ['mc', 'tf', 'order'].includes(q.data.type)).map((q) => ({ ...q.data, id: q.id })) })) };
+  },
   qg_game_public(d, { p_code }) { return d.games[(p_code || '').toUpperCase()]?.public ?? null; },
 };
 

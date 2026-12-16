@@ -1,7 +1,8 @@
 // جوال الفريق: زر السرعة، الإجابة الصامتة، الرهان، وسائل المساعدة
 import { $, esc, ar, toast } from './util.js';
 import { rpc, joinRoom } from './net.js';
-import { LIFELINES, ROUND_NAMES, SURPRISES, teamNextMatch, matchLabel } from './engine.js';
+import { LIFELINES, ROUND_NAMES, ROUND_ICONS, SURPRISES, teamNextMatch, matchLabel } from './engine.js';
+import { toggleTheme, themeIcon } from './fx.js';
 
 const LETTERS = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
 
@@ -17,6 +18,7 @@ export async function teamApp(root, code, teamId) {
   let openDraft = '';
   let pickedLocal = {}; // qid -> answer index chosen locally
   let buzzedLocal = null;
+  let offset = 0;
 
   root.innerHTML = `<div class="center-msg"><div class="spinner"></div><p>جاري الاتصال...</p></div>`;
   try {
@@ -40,6 +42,7 @@ export async function teamApp(root, code, teamId) {
     const changed = payload.seq !== lastSeq;
     lastSeq = payload.seq;
     p = payload;
+    offset = Date.now() - payload.now;
     if (changed) render();
   }, (s) => {
     if (s === 'SUBSCRIBED') send('hello');
@@ -54,11 +57,13 @@ export async function teamApp(root, code, teamId) {
 
   function render() {
     const t = me();
+    const ae = document.activeElement;
+    if (ae && ae.id === 'openIn') openDraft = ae.value;
     const m = p.match;
     const inMatch = m && m.teams.includes(teamId);
     const score = inMatch ? m.scores[teamId] : null;
     root.innerHTML = `<div class="team-app" style="--c:${t.color}">
-      <div class="team-head"><span class="conn on" id="tconn"></span><span class="ic">${esc(t.icon)}</span><span class="nm">${esc(t.name)}</span>${score != null ? `<span class="tsc">${ar(score)}</span>` : ''}</div>
+      <div class="team-head"><span class="ic">${esc(t.icon)}</span><span class="nm">${esc(t.name)} <span class="conn on" id="tconn" style="display:inline-block;vertical-align:middle"></span></span>${score != null ? `<span class="tsc">${ar(score)}</span>` : ''}<button class="theme-btn" id="themeBtn">${themeIcon()}</button></div>
       <div class="team-body" id="tb">${body(m, inMatch)}</div></div>`;
     bind();
   }
@@ -96,18 +101,28 @@ export async function teamApp(root, code, teamId) {
     if (!c && m.stage === 'roundEnd') return `<div class="msg">انتهت ${ROUND_NAMES[r]}<small>نقاطكم: ${ar(m.scores[teamId])}</small></div>`;
     if (!c && r === 'board') {
       const turn = m.teams[m.turn % m.teams.length];
-      if (turn !== teamId) return `<div class="msg">دور ${esc(T(turn).name)} يختار</div>`;
-      return `<div class="msg" style="padding:6px">🎯 دوركم! اختاروا سؤال</div>
-        <div class="t-board host-board" style="grid-template-columns:repeat(${m.board.cols.length},1fr)">${m.board.cols.map((col, ci) => `<div class="hb-col"><div class="hb-head">${esc(col.icon)}<br>${esc(col.name)}</div>${col.cells.map((cell, ri) => `<button class="${cell.used ? 'used' : ''}" data-pick="${ci}|${ri}">${ar(cell.v)}</button>`).join('')}</div>`).join('')}</div>`;
+      if (turn !== teamId) return `<div class="msg">دور ${esc(T(turn).name)} ${p.settings.wheel ? 'يدوّر العجلة ويختار' : 'يختار'}</div>`;
+      const sp = p.settings.wheel && m.spin && m.spin.turn === turn ? m.spin : null;
+      if (p.settings.wheel && !sp) return `<div class="msg" style="padding:10px">🎯 دوركم!</div><button class="btn primary wide wheel-btn" data-spin>🎡 دوّروا العجلة</button>`;
+      if (sp && Date.now() - offset < sp.at + sp.dur) return `<div class="msg">🎡 العجلة تدور...</div>`;
+      if (sp && sp.res.type === 'lose') return `<div class="verdict no">💨 خسرتوا الدور</div>`;
+      const onlyCi = sp && sp.res.type === 'cat' ? sp.res.ci : null;
+      const head = sp ? (sp.res.type === 'cat' ? `🎡 الفئة: ${esc(sp.res.icon)} ${esc(sp.res.name)}<small>اختاروا القيمة</small>` : sp.res.type === 'x2' ? '💥 نقاط مضاعفة!<small>اختاروا أي سؤال</small>' : '🎯 اختيار حر<small>اختاروا أي سؤال</small>') : '🎯 دوركم! اختاروا سؤال';
+      return `<div class="msg" style="padding:6px">${head}</div>
+        <div class="t-board host-board" style="grid-template-columns:repeat(${m.board.cols.length},1fr)">${m.board.cols.map((col, ci) => `<div class="hb-col"><div class="hb-head">${esc(col.icon)}<br>${esc(col.name)}</div>${col.cells.map((cell, ri) => `<button class="${cell.used ? 'used' : ''} ${onlyCi != null && onlyCi !== ci ? 'dim' : ''}" data-pick="${ci}|${ri}">${ar(cell.v)}</button>`).join('')}</div>`).join('')}</div>`;
     }
-    if (!c && r === 'speed') return `<div class="msg">⚡ استعدوا للسؤال الجاي</div><button class="buzzer" disabled>اضغط</button>`;
+    if (!c && (r === 'speed' || r === 'zoom')) return `<div class="msg">${ROUND_ICONS[r]} استعدوا للسؤال الجاي</div><button class="buzzer" disabled>اضغط</button>`;
+    if (!c && r === 'order') return `<div class="msg">🔢 استعدوا للترتيب الجاي</div>`;
+    if (!c && r === 'charades') return `<div class="msg">🎭 استعدوا</div>`;
     if (!c) return `<div class="msg">⏳</div>`;
     if (c.state === 'surprise') {
       const s = SURPRISES[c.surprise];
       return `<div class="msg"><span style="font-size:70px">${s.icon}</span><br>${s.name}<small>${s.desc}</small></div>`;
     }
     if (c.kind === 'board') return boardBody(m, c);
-    if (c.kind === 'speed') return speedBody(m, c);
+    if (c.kind === 'speed' || c.kind === 'zoom') return speedBody(m, c);
+    if (c.kind === 'charades') return charadesBody(m, c);
+    if (c.kind === 'order') return orderBody(m, c);
     if (c.kind === 'final') return finalBody(m, c);
     return '';
   }
@@ -198,14 +213,60 @@ export async function teamApp(root, code, teamId) {
     return verdict(c) + `<div class="msg"><small>الرهان: ${ar(c.bets?.[teamId] || 0)}</small></div>`;
   }
 
+  function charadesBody(m, c) {
+    const mine = c.team === teamId;
+    if (c.state === 'ready') {
+      return mine
+        ? `<div class="msg">🎭 دوركم تمثّلون!<small>اختاروا واحد يمثّل، وياخذ هالجوال بيده. الكلمة بتطلع له بس.</small></div><button class="btn primary wide big" data-chstart>جاهزين، ابدأ ▶</button>`
+        : `<div class="msg">🎭 ${esc(T(c.team).name)} بيمثّل<small>تابعوا الشاشة</small></div>`;
+    }
+    if (c.state === 'reveal') return `<div class="verdict ${mine ? 'ok' : ''}">${mine ? `+${ar(c.got.length * 100)}` : esc(T(c.team).name) + ' خلص'}</div><div class="msg"><small>${ar(c.got.length)} كلمات صحيحة</small></div>`;
+    if (!mine) return `<div class="msg">🎭 ${esc(T(c.team).name)} يمثّل الحين<small>${ar(c.got.length)} كلمات صحيحة لين الحين</small></div>`;
+    const left = (p.settings.charadesSkips || 3) - c.skipped.length;
+    return `<div class="muted" style="text-align:center">الفئة: <b>${esc(c.wordCat || '')}</b></div>
+      <div class="secret-word" id="secret">👆 اضغط مطوّلاً هنا عشان تشوف الكلمة</div>
+      <div class="grid2"><button class="btn ok big" data-chhit="1">✓ خمّنوها</button><button class="btn big" data-chhit="0" ${left > 0 ? '' : 'disabled'}>تخطي (${ar(left)})</button></div>
+      <div class="muted" style="text-align:center">${ar(c.got.length)} كلمات صحيحة</div>`;
+  }
+
+  function orderBody(m, c) {
+    if (c.state === 'reveal') {
+      const n = c.q.items.length;
+      const cp = c.cp?.[teamId] || 0;
+      return `<div class="verdict ${cp === n ? 'ok' : 'no'}">${cp === n ? '✅ ترتيب كامل!' : `${ar(cp)} من ${ar(n)} في مكانها`}</div><div class="msg"><small>+${ar(c.pts?.[teamId] || 0)} نقطة${c.fastest === teamId ? '، والأسرع ⚡' : ''}</small></div>
+        <div class="t-q"><div class="muted" style="font-size:13px">الترتيب الصحيح</div>${c.q.correctOrder ? c.q.correctOrder.map((i, k) => `<div>${ar(k + 1)}. ${esc(c.q.items[i])}</div>`).join('') : ''}</div>`;
+    }
+    return `<div class="t-q">${esc(c.q.text)}</div>${answerUI(c)}`;
+  }
+
   function bind() {
+    const tb0 = $('#themeBtn');
+    if (tb0) tb0.onclick = () => { toggleTheme(); tb0.textContent = themeIcon(); };
+    const sec = $('#secret');
+    if (sec) {
+      const show = (e) => { e.preventDefault(); const w = p.match?.cur?.word; sec.classList.add('show'); sec.innerHTML = `<div class="w">${esc(w || '')}</div>`; };
+      const hide = () => { sec.classList.remove('show'); sec.textContent = '👆 اضغط مطوّلاً هنا عشان تشوف الكلمة'; };
+      sec.addEventListener('pointerdown', show);
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => sec.addEventListener(ev, hide));
+      sec.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
     const tb = $('#tb');
     if (!tb) return;
     tb.onclick = (e) => {
       const el = e.target.closest('button');
       if (!el || el.disabled) return;
       const c = p.match?.cur;
-      if (el.dataset.pick) {
+      if (el.hasAttribute('data-spin')) {
+        send('spin');
+        el.disabled = true;
+        navigator.vibrate?.(40);
+      } else if (el.hasAttribute('data-chstart')) {
+        send('chstart');
+        el.disabled = true;
+      } else if (el.dataset.chhit != null) {
+        send('chhit', { ok: el.dataset.chhit === '1' });
+        navigator.vibrate?.(30);
+      } else if (el.dataset.pick) {
         const [ci, ri] = el.dataset.pick.split('|').map(Number);
         send('pick', { ci, ri });
         el.style.outline = '3px solid #fff';
@@ -259,6 +320,11 @@ export async function teamApp(root, code, teamId) {
   }
 
   render();
+  let spinShown = null;
+  setInterval(() => {
+    const sp = p?.match?.spin;
+    if (sp && spinShown !== sp.at && Date.now() - offset >= sp.at + sp.dur) { spinShown = sp.at; render(); }
+  }, 300);
   // في حال ما وصلت الحالة المباشرة، نطلبها
   setTimeout(() => send('sync'), 600);
 }
