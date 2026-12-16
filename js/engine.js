@@ -1,0 +1,887 @@
+// منطق اللعبة: يعمل على جهاز المقدّم فقط، وهو المرجع الوحيد للحالة
+import { uid, shuffle, clone, rand } from './util.js';
+
+export const ROUND_NAMES = { board: 'لوحة الفئات', speed: 'جولة السرعة', final: 'الرهان الأخير' };
+export const ROUND_DESC = {
+  board: 'اختاروا الفئة والقيمة، وكل ما ارتفعت القيمة صعب السؤال',
+  speed: 'أول فريق يضغط الزر يجاوب',
+  final: 'راهنوا بجزء من نقاطكم على سؤال واحد',
+};
+export const LIFELINES = {
+  fifty: { name: 'حذف إجابتين', icon: '✂️' },
+  steal: { name: 'سرقة السؤال', icon: '🕵️' },
+  double: { name: 'مضاعفة النقاط', icon: '💥' },
+};
+export const SURPRISES = {
+  double: { name: 'نقاط مضاعفة!', icon: '💥', desc: 'هذا السؤال قيمته مضاعفة' },
+  gift: { name: 'هدية!', icon: '🎁', desc: 'النقاط لكم بدون سؤال' },
+  all: { name: 'سؤال للكل!', icon: '📣', desc: 'كل الفرق تجاوب، وكل إجابة صحيحة تاخذ النقاط' },
+};
+export const FORMATS = { knockout: 'خروج المغلوب', groups: 'مجموعات ثم خروج المغلوب', league: 'دوري' };
+const GROUP_NAMES = ['أ', 'ب', 'ج', 'د', 'هـ', 'و', 'ز', 'ح'];
+
+export function defaultSettings() {
+  return {
+    answerTime: 30,
+    passTime: 15,
+    passMode: 'all', // all | one | none
+    passRatio: 0.5,
+    wrongPenalty: false,
+    showAnswer: true,
+    phones: true,
+    sounds: true,
+    surprises: true,
+    lifelines: { fifty: true, steal: true, double: true },
+    rounds: { board: true, speed: true, final: true },
+    boardRows: 5,
+    boardCats: 6,
+    speedCount: 5,
+    speedPoints: 200,
+    speedTime: 10,
+    finalTime: 45,
+  };
+}
+
+export function newGame({ code, title, mode, teams, categories, settings, format, groupsN, advance }) {
+  const g = {
+    v: 1,
+    code,
+    title,
+    mode,
+    createdAt: Date.now(),
+    seq: 0,
+    settings: { ...defaultSettings(), ...settings },
+    teams,
+    categories,
+    used: {},
+    online: {},
+    match: null,
+    history: [],
+    tournament: null,
+    screen: { kind: 'lobby' },
+  };
+  if (mode === 'tournament') {
+    g.tournament = { format, groupsN: groupsN || 2, advance: advance || 2, drawOrder: [], drawn: 0, drawDone: false, groups: [], matches: [], koBuilt: false, champion: null, podium: [] };
+  }
+  return g;
+}
+
+export const teamById = (g, id) => g.teams.find((t) => t.id === id);
+
+// ---------------- اختيار الأسئلة ----------------
+function catById(bank, id) {
+  return bank.categories.find((c) => c.id === id);
+}
+
+function pickQuestion(g, bank, { cats, d, types }) {
+  const pool = [];
+  for (const cid of cats) {
+    const c = catById(bank, cid);
+    if (!c) continue;
+    for (const q of c.questions) {
+      if (types && !types.includes(q.type)) continue;
+      pool.push({ q, cat: cid });
+    }
+  }
+  if (!pool.length) return null;
+  const score = (x) => (g.used[x.q.id] ? 100 : 0) + (d ? Math.abs((x.q.d || 2) - d) * 10 : 0);
+  let best = Infinity;
+  for (const x of pool) best = Math.min(best, score(x));
+  const cands = pool.filter((x) => score(x) === best);
+  const pick = cands[rand(cands.length)];
+  g.used[pick.q.id] = true;
+  return instQ(pick.q, pick.cat, bank);
+}
+
+function instQ(q, catId, bank) {
+  const c = catById(bank, catId);
+  const out = { id: q.id, type: q.type, text: q.text, image: q.image || null, cat: catId, catName: c?.name || '', catIcon: c?.icon || '', d: q.d || 2 };
+  if (q.type === 'mc') {
+    const ord = shuffle(q.choices.map((_, i) => i));
+    out.choices = ord.map((i) => q.choices[i]);
+    out.correct = ord.indexOf(q.answer ?? 0);
+    out.answerText = q.choices[q.answer ?? 0];
+  } else if (q.type === 'tf') {
+    out.choices = ['صح', 'خطأ'];
+    out.correct = q.answer ? 0 : 1;
+    out.answerText = q.answer ? 'صح' : 'خطأ';
+  } else if (q.type === 'order') {
+    const n = q.items.length;
+    let perm = shuffle(q.items.map((_, i) => i));
+    if (n > 1 && perm.every((v, i) => v === i)) perm = perm.slice(1).concat(perm[0]);
+    out.items = perm.map((i) => q.items[i]);
+    out.correctOrder = q.items.map((_, k) => perm.indexOf(k));
+    out.labels = q.labels || ['الأقدم', 'الأحدث'];
+    out.answerText = q.items.join(' ← ');
+  } else {
+    out.answerText = q.answer;
+  }
+  return out;
+}
+
+function autoJudge(q, a) {
+  if (a == null) return null;
+  if (q.type === 'mc' || q.type === 'tf') return Number(a) === q.correct;
+  if (q.type === 'order') return Array.isArray(a) && a.length === q.correctOrder.length && a.every((v, i) => v === q.correctOrder[i]);
+  return null;
+}
+
+// ---------------- المباراة ----------------
+export function startMatch(g, bank, teamIds, tMatchId = null) {
+  const s = g.settings;
+  const rounds = ['board', 'speed', 'final'].filter((r) => s.rounds[r]);
+  if (!rounds.length) rounds.push('board');
+  const m = {
+    id: uid('m'),
+    tMatchId,
+    teams: teamIds.slice(),
+    scores: Object.fromEntries(teamIds.map((t) => [t, 0])),
+    rounds,
+    ri: 0,
+    stage: 'intro', // intro | play | roundEnd | done
+    life: Object.fromEntries(teamIds.map((t) => [t, { fifty: s.lifelines.fifty ? 1 : 0, steal: s.lifelines.steal ? 1 : 0, double: s.lifelines.double ? 1 : 0 }])),
+    board: null,
+    turn: 0,
+    speed: null,
+    cur: null,
+    tieWinner: null,
+    log: [],
+  };
+  g.match = m;
+  setupRound(g, bank);
+  g.screen = { kind: 'match' };
+  return m;
+}
+
+function setupRound(g, bank) {
+  const m = g.match;
+  const r = m.rounds[m.ri];
+  m.stage = 'intro';
+  m.cur = null;
+  if (r === 'board') {
+    const s = g.settings;
+    let cats = g.categories.filter((c) => catById(bank, c));
+    if (cats.length > s.boardCats) cats = shuffle(cats).slice(0, s.boardCats);
+    const rows = Math.max(2, Math.min(5, s.boardRows));
+    const dmap = { 2: [1, 3], 3: [1, 2, 3], 4: [1, 2, 3, 3], 5: [1, 1, 2, 3, 3] }[rows];
+    m.board = {
+      cols: cats.map((cid) => {
+        const c = catById(bank, cid);
+        return { cat: cid, name: c.name, icon: c.icon, color: c.color, cells: dmap.map((d, i) => ({ v: (i + 1) * 100, d, used: false, s: null })) };
+      }),
+    };
+    if (s.surprises) {
+      const all = [];
+      m.board.cols.forEach((col, ci) => col.cells.forEach((_, ri) => all.push([ci, ri])));
+      const kinds = shuffle(['double', 'gift', 'all']).slice(0, m.board.cols.length >= 4 ? 3 : 2);
+      shuffle(all).slice(0, kinds.length).forEach(([ci, ri], k) => (m.board.cols[ci].cells[ri].s = kinds[k]));
+    }
+  } else if (r === 'speed') {
+    m.speed = { left: g.settings.speedCount, total: g.settings.speedCount };
+  } else if (r === 'final') {
+    const cats = g.categories.filter((c) => catById(bank, c));
+    const cat = cats[rand(cats.length)];
+    const q = pickQuestion(g, bank, { cats: [cat], d: 3, types: ['mc', 'open', 'tf'] });
+    m.cur = { kind: 'final', state: 'bet', q, bets: {}, subs: {}, result: {}, revealed: false, timer: null };
+  }
+}
+
+export function beginRound(g) {
+  const m = g.match;
+  m.stage = 'play';
+  if (m.rounds[m.ri] === 'board') m.cur = null;
+}
+
+export function roundDone(g) {
+  const m = g.match;
+  const r = m.rounds[m.ri];
+  if (r === 'board') return m.board.cols.every((c) => c.cells.every((x) => x.used)) && !m.cur;
+  if (r === 'speed') return m.speed.left <= 0 && !m.cur;
+  if (r === 'final') return m.cur?.state === 'reveal';
+  return true;
+}
+
+export function nextRound(g, bank) {
+  const m = g.match;
+  if (m.ri < m.rounds.length - 1) {
+    m.ri++;
+    setupRound(g, bank);
+  } else {
+    m.stage = 'done';
+    m.cur = null;
+  }
+}
+
+export function endRoundEarly(g, bank) {
+  const m = g.match;
+  m.cur = null;
+  nextRound(g, bank);
+}
+
+function timerStart(cur, secs) {
+  cur.timer = { end: Date.now() + secs * 1000, dur: secs, paused: false, left: null };
+}
+export function timerPause(g) {
+  const t = g.match?.cur?.timer;
+  if (!t || t.paused || !t.end) return;
+  t.left = Math.max(0, t.end - Date.now());
+  t.end = null;
+  t.paused = true;
+}
+export function timerResume(g) {
+  const t = g.match?.cur?.timer;
+  if (!t || !t.paused) return;
+  t.end = Date.now() + t.left;
+  t.paused = false;
+  t.left = null;
+}
+export function timerAdd(g, secs) {
+  const t = g.match?.cur?.timer;
+  if (!t) return;
+  if (t.paused) t.left += secs * 1000;
+  else if (t.end) t.end += secs * 1000;
+  t.dur += secs;
+}
+
+export const activeTeam = (cur) => (cur && cur.queue ? cur.queue[cur.ai] : cur?.active ?? null);
+
+// ---------- لوحة الفئات ----------
+export const turnTeam = (m) => m.teams[m.turn % m.teams.length];
+
+export function pickCell(g, bank, ci, ri) {
+  const m = g.match;
+  if (m.stage !== 'play' || m.cur) return false;
+  const col = m.board.cols[ci];
+  const cell = col?.cells[ri];
+  if (!cell || cell.used) return false;
+  const tt = turnTeam(m);
+  const cur = {
+    kind: 'board',
+    cell: [ci, ri],
+    value: cell.v,
+    surprise: cell.s,
+    doubled: cell.s === 'double',
+    q: null,
+    queue: [tt],
+    ai: 0,
+    stealBy: null,
+    subs: {},
+    result: {},
+    removed: [],
+    revealed: false,
+    timer: null,
+    state: cell.s ? 'surprise' : 'answer',
+  };
+  if (cell.s !== 'gift') cur.q = pickQuestion(g, bank, { cats: [col.cat], d: cell.d });
+  if (cell.s !== 'gift' && !cur.q) return false;
+  const others = rotateFrom(m.teams, tt).slice(1);
+  if (cell.s === 'all') cur.queue = [];
+  else if (g.settings.passMode === 'all') cur.queue.push(...others);
+  else if (g.settings.passMode === 'one') cur.queue.push(...others.slice(0, 1));
+  m.cur = cur;
+  if (cur.state === 'answer') timerStart(cur, g.settings.answerTime);
+  return true;
+}
+
+function rotateFrom(list, first) {
+  const i = list.indexOf(first);
+  return list.slice(i).concat(list.slice(0, i));
+}
+
+export function continueSurprise(g) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.state !== 'surprise') return;
+  if (cur.surprise === 'gift') {
+    const tt = cur.queue[0];
+    m.scores[tt] += cur.value;
+    cur.result[tt] = true;
+    cur.state = 'reveal';
+    cur.revealed = true;
+    cur.gift = true;
+    return;
+  }
+  cur.state = 'answer';
+  timerStart(cur, g.settings.answerTime + (cur.surprise === 'all' ? 10 : 0));
+}
+
+function pointsFor(g, cur, team) {
+  let p = cur.value * (cur.doubled ? 2 : 1);
+  if (cur.kind === 'board' && cur.surprise !== 'all' && cur.ai > 0 && team !== cur.stealBy) p = Math.round((p * g.settings.passRatio) / 10) * 10;
+  return p;
+}
+
+export function judge(g, ok) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.state !== 'answer') return;
+  if (cur.kind === 'board') {
+    const team = cur.queue[cur.ai];
+    const pts = pointsFor(g, cur, team);
+    cur.result[team] = ok;
+    if (ok) {
+      m.scores[team] += pts;
+      cur.won = { team, pts };
+      reveal(cur);
+    } else {
+      if (g.settings.wrongPenalty) m.scores[team] -= pts;
+      cur.ai++;
+      cur.removed = [];
+      if (cur.ai < cur.queue.length) {
+        timerStart(cur, g.settings.passTime);
+      } else reveal(cur);
+    }
+  } else if (cur.kind === 'speed') {
+    const team = cur.active;
+    cur.result[team] = ok;
+    if (ok) {
+      const pts = cur.tiebreak ? 0 : g.settings.speedPoints;
+      m.scores[team] += pts;
+      cur.won = { team, pts };
+      if (cur.tiebreak) m.tieWinner = team;
+      reveal(cur);
+    } else {
+      if (g.settings.wrongPenalty && !cur.tiebreak) m.scores[team] -= Math.round(g.settings.speedPoints / 2);
+      cur.locked.push(team);
+      cur.active = null;
+      cur.subs = {};
+      const next = cur.order.find((t) => !cur.locked.includes(t));
+      const eligible = cur.teams.filter((t) => !cur.locked.includes(t));
+      if (next) {
+        cur.active = next;
+        timerStart(cur, g.settings.speedTime);
+      } else if (eligible.length) {
+        cur.state = 'buzz';
+        cur.timer = null;
+      } else reveal(cur);
+    }
+  }
+}
+
+function reveal(cur) {
+  cur.state = 'reveal';
+  cur.revealed = true;
+  cur.timer = null;
+}
+
+export function revealNow(g) {
+  const cur = g.match?.cur;
+  if (cur && cur.kind !== 'final') reveal(cur);
+}
+
+// للمقدّم: اختيار الخيار الذي قاله الفريق شفهياً
+export function hostChoose(g, idx) {
+  const cur = g.match?.cur;
+  if (!cur || cur.state !== 'answer' || !cur.q) return;
+  const team = activeTeam(cur);
+  if (team) cur.subs[team] = { a: idx };
+  judge(g, idx === cur.q.correct);
+}
+
+// كل الفرق تجاوب (مفاجأة سؤال للكل)
+export function judgeAllTeam(g, team, ok) {
+  const cur = g.match?.cur;
+  if (!cur || cur.surprise !== 'all') return;
+  cur.result[team] = ok;
+}
+export function finishAll(g) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.surprise !== 'all') return;
+  for (const t of m.teams) {
+    if (cur.result[t] == null && cur.subs[t]) cur.result[t] = autoJudge(cur.q, cur.subs[t].a);
+    if (cur.result[t] === true) m.scores[t] += cur.value;
+    else if (cur.result[t] === false && g.settings.wrongPenalty) m.scores[t] -= cur.value;
+  }
+  reveal(cur);
+}
+
+export function nextAfterReveal(g) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.state !== 'reveal') return;
+  if (cur.kind === 'board') {
+    const [ci, ri] = cur.cell;
+    m.board.cols[ci].cells[ri].used = true;
+    m.turn = (m.teams.indexOf(cur.queue[0] ?? turnTeam(m)) + 1) % m.teams.length;
+    m.cur = null;
+    if (m.board.cols.every((c) => c.cells.every((x) => x.used))) m.stage = 'roundEnd';
+  } else if (cur.kind === 'speed') {
+    m.cur = null;
+    if (cur.tiebreak) {
+      if (!m.tieWinner) m.stage = 'done';
+      return;
+    }
+    m.speed.left--;
+    if (m.speed.left <= 0) m.stage = 'roundEnd';
+  }
+}
+
+export function onTimeout(g) {
+  const cur = g.match?.cur;
+  if (!cur || !cur.timer || cur.timer.paused) return false;
+  if (Date.now() < cur.timer.end) return false;
+  if (cur.kind === 'board') {
+    if (cur.surprise === 'all') {
+      finishAll(g);
+      return true;
+    }
+    const team = cur.queue[cur.ai];
+    const sub = cur.subs[team];
+    if (sub && cur.q.type === 'open') {
+      cur.timer = null; // ينتظر حكم المقدّم
+      return true;
+    }
+    judge(g, false);
+    return true;
+  }
+  if (cur.kind === 'speed') {
+    if (cur.state === 'answer') {
+      judge(g, false);
+      return true;
+    }
+  }
+  if (cur.kind === 'final' && cur.state === 'answer') {
+    finalLock(g);
+    return true;
+  }
+  return false;
+}
+
+// إجابة من جوال فريق
+export function submit(g, team, a) {
+  const m = g.match;
+  const cur = m?.cur;
+  if (!cur || !m.teams.includes(team)) return false;
+  if (cur.kind === 'final') {
+    if (cur.state !== 'answer') return false;
+    cur.subs[team] = { a, t: Date.now() };
+    return true;
+  }
+  if (cur.state !== 'answer') return false;
+  if (cur.surprise === 'all') {
+    if (cur.subs[team]) return false;
+    cur.subs[team] = { a, t: Date.now() };
+    if (m.teams.every((t) => cur.subs[t])) finishAll(g);
+    return true;
+  }
+  if (activeTeam(cur) !== team) return false;
+  cur.subs[team] = { a, t: Date.now() };
+  const verdict = autoJudge(cur.q, a);
+  if (verdict != null) judge(g, verdict);
+  return true;
+}
+
+// وسائل المساعدة
+export function canUseLife(g, team, kind) {
+  const m = g.match;
+  const cur = m?.cur;
+  if (!cur || cur.kind !== 'board' || cur.state !== 'answer' || cur.surprise === 'all') return false;
+  if (!m.life[team] || m.life[team][kind] < 1) return false;
+  if (kind === 'fifty') return activeTeam(cur) === team && cur.q.type === 'mc' && cur.q.choices.length >= 4 && !cur.removed.length;
+  if (kind === 'double') return activeTeam(cur) === team && cur.ai === 0 && !cur.doubled;
+  if (kind === 'steal') return activeTeam(cur) !== team && !cur.stealBy && !(team in cur.result) && cur.queue.indexOf(team) !== cur.ai;
+  return false;
+}
+
+export function useLife(g, team, kind) {
+  if (!canUseLife(g, team, kind)) return false;
+  const m = g.match;
+  const cur = m.cur;
+  m.life[team][kind]--;
+  if (kind === 'fifty') {
+    const wrong = cur.q.choices.map((_, i) => i).filter((i) => i !== cur.q.correct);
+    cur.removed = shuffle(wrong).slice(0, 2);
+  } else if (kind === 'double') {
+    cur.doubled = true;
+  } else if (kind === 'steal') {
+    cur.stealBy = team;
+    const q = cur.queue.filter((t, i) => i <= cur.ai || t !== team);
+    q.splice(cur.ai + 1, 0, team);
+    cur.queue = q;
+  }
+  cur.lastLife = { team, kind, at: Date.now() };
+  return true;
+}
+
+// ---------- جولة السرعة ----------
+export function speedShow(g, bank, { tiebreak = false, teams = null } = {}) {
+  const m = g.match;
+  if (m.cur) return false;
+  const q = pickQuestion(g, bank, { cats: g.categories, d: tiebreak ? 2 : null, types: ['mc', 'open', 'tf'] });
+  if (!q) return false;
+  m.cur = { kind: 'speed', state: 'buzz', q, teams: teams || m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, tiebreak, openedAt: Date.now() };
+  return true;
+}
+
+export function buzz(g, team) {
+  const cur = g.match?.cur;
+  if (!cur || cur.kind !== 'speed') return false;
+  if (!cur.teams.includes(team) || cur.locked.includes(team) || cur.order.includes(team)) return false;
+  if (cur.state !== 'buzz' && cur.state !== 'answer') return false;
+  cur.order.push(team);
+  if (cur.state === 'buzz') {
+    cur.active = team;
+    cur.state = 'answer';
+    timerStart(cur, g.settings.speedTime);
+  }
+  return true;
+}
+
+// ---------- الرهان الأخير ----------
+export function maxBet(g, team) {
+  return Math.max(0, g.match.scores[team] || 0);
+}
+export function setBet(g, team, amount) {
+  const cur = g.match?.cur;
+  if (!cur || cur.kind !== 'final' || cur.state !== 'bet' || !g.match.teams.includes(team)) return false;
+  cur.bets[team] = Math.max(0, Math.min(maxBet(g, team), Math.round(Number(amount) || 0)));
+  return true;
+}
+export function finalShow(g) {
+  const cur = g.match?.cur;
+  if (!cur || cur.state !== 'bet') return;
+  for (const t of g.match.teams) if (cur.bets[t] == null) cur.bets[t] = 0;
+  cur.state = 'answer';
+  timerStart(cur, g.settings.finalTime);
+}
+export function finalLock(g) {
+  const cur = g.match?.cur;
+  if (!cur || cur.state !== 'answer') return;
+  cur.state = 'judge';
+  cur.timer = null;
+  for (const t of g.match.teams) {
+    if (cur.result[t] != null) continue;
+    const s = cur.subs[t];
+    const v = s ? autoJudge(cur.q, s.a) : null;
+    if (v != null) cur.result[t] = v;
+    else if (!s && cur.q.type !== 'open') cur.result[t] = false;
+  }
+}
+export function finalJudge(g, team, ok) {
+  const cur = g.match?.cur;
+  if (!cur || cur.kind !== 'final' || cur.state !== 'judge') return;
+  cur.result[team] = ok;
+}
+export function finalReveal(g) {
+  const m = g.match;
+  const cur = m.cur;
+  if (!cur || cur.state !== 'judge') return;
+  for (const t of m.teams) {
+    const b = cur.bets[t] || 0;
+    if (cur.result[t] === true) m.scores[t] += b;
+    else m.scores[t] -= b;
+  }
+  reveal(cur);
+  m.stage = 'roundEnd';
+}
+
+// ---------- نهاية المباراة ----------
+export function ranking(m) {
+  return m.teams.slice().sort((a, b) => m.scores[b] - m.scores[a] || (b === m.tieWinner) - (a === m.tieWinner));
+}
+export function needsTiebreak(m) {
+  const r = ranking(m);
+  if (r.length < 2 || m.tieWinner) return null;
+  const top = m.scores[r[0]];
+  const tied = r.filter((t) => m.scores[t] === top);
+  return tied.length > 1 ? tied : null;
+}
+export function startTiebreak(g, bank) {
+  const m = g.match;
+  const tied = needsTiebreak(m);
+  if (!tied) return false;
+  m.stage = 'play';
+  m.cur = null;
+  return speedShow(g, bank, { tiebreak: true, teams: tied });
+}
+
+export function finishMatch(g) {
+  const m = g.match;
+  const r = ranking(m);
+  const rec = { id: m.id, teams: m.teams, scores: { ...m.scores }, winner: r[0], at: Date.now(), tMatchId: m.tMatchId };
+  g.history.push(rec);
+  if (g.tournament && m.tMatchId) {
+    const tm = g.tournament.matches.find((x) => x.id === m.tMatchId);
+    if (tm) {
+      tm.sa = m.scores[tm.a];
+      tm.sb = m.scores[tm.b];
+      tm.w = r[0];
+      tm.status = 'done';
+      advanceTournament(g);
+    }
+  }
+  g.screen = { kind: 'result', rec };
+  g.match = null;
+}
+
+export function abandonMatch(g) {
+  const m = g.match;
+  if (m?.tMatchId && g.tournament) {
+    const tm = g.tournament.matches.find((x) => x.id === m.tMatchId);
+    if (tm && tm.status === 'live') tm.status = 'pending';
+  }
+  g.match = null;
+  g.screen = g.tournament ? { kind: g.tournament.format === 'league' ? 'standings' : 'bracket' } : { kind: 'lobby' };
+}
+
+export function adjustScore(g, team, delta) {
+  const m = g.match;
+  if (!m || !(team in m.scores)) return;
+  m.scores[team] += delta;
+}
+
+// ---------------- البطولة ----------------
+export function doDraw(g) {
+  const t = g.tournament;
+  if (!t || t.drawDone) return;
+  t.drawOrder = shuffle(g.teams.map((x) => x.id));
+  t.drawn = 0;
+  t.matches = [];
+  t.groups = [];
+  if (t.format === 'groups') {
+    const G = Math.max(2, Math.min(8, t.groupsN, Math.floor(g.teams.length / 2)));
+    t.groupsN = G;
+    t.groups = Array.from({ length: G }, (_, i) => ({ name: GROUP_NAMES[i], teams: [] }));
+    t.drawOrder.forEach((id, i) => t.groups[i % G].teams.push(id));
+    t.groups.forEach((gr, gi) => roundRobin(gr.teams).forEach((rnd, ri) => rnd.forEach(([a, b]) => t.matches.push({ id: uid('tm'), stage: 'g', group: gi, rr: ri, a, b, status: 'pending' }))));
+    t.matches.sort((x, y) => x.rr - y.rr || x.group - y.group);
+  } else if (t.format === 'league') {
+    roundRobin(t.drawOrder).forEach((rnd, ri) => rnd.forEach(([a, b]) => t.matches.push({ id: uid('tm'), stage: 'lg', rr: ri, a, b, status: 'pending' })));
+  } else {
+    buildKO(t, t.drawOrder);
+  }
+  t.drawDone = true;
+  g.screen = { kind: 'draw' };
+}
+
+export function drawRevealMore(g, n = 1) {
+  const t = g.tournament;
+  if (!t) return;
+  t.drawn = Math.min(t.drawOrder.length, t.drawn + n);
+}
+
+function roundRobin(ids) {
+  const list = ids.slice();
+  if (list.length % 2) list.push(null);
+  const n = list.length;
+  const rounds = [];
+  for (let r = 0; r < n - 1; r++) {
+    const pairs = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i];
+      const b = list[n - 1 - i];
+      if (a && b) pairs.push(r % 2 ? [b, a] : [a, b]);
+    }
+    rounds.push(pairs);
+    list.splice(1, 0, list.pop());
+  }
+  return rounds;
+}
+
+function buildKO(t, entrants) {
+  const n = entrants.length;
+  let size = 1;
+  while (size < n) size *= 2;
+  const byes = size - n;
+  const R = Math.log2(size);
+  let idx = 0;
+  const first = [];
+  for (let p = 0; p < size / 2; p++) {
+    if (p < byes) first.push([entrants[idx++], null]);
+    else first.push([entrants[idx++], entrants[idx++]]);
+  }
+  // توزيع مباريات الاستراحة على الشجرة بدل تجميعها في أعلاها
+  const order = spreadOrder(size / 2);
+  const arranged = order.map((i) => first[i]);
+  let prev = arranged.map(([a, b], slot) => {
+    const m = { id: uid('tm'), stage: 'ko', round: 0, slot, a, b, status: b ? 'pending' : 'bye', w: b ? null : a };
+    t.matches.push(m);
+    return m;
+  });
+  for (let r = 1; r < R; r++) {
+    const cur = [];
+    for (let s = 0; s < prev.length / 2; s++) {
+      const m = { id: uid('tm'), stage: 'ko', round: r, slot: s, a: null, b: null, status: 'pending', from: [prev[2 * s].id, prev[2 * s + 1].id] };
+      t.matches.push(m);
+      cur.push(m);
+    }
+    prev = cur;
+  }
+  t.koBuilt = true;
+  t.koSize = size;
+  resolveKO(t);
+}
+
+function spreadOrder(n) {
+  // ترتيب يباعد بين المواقع: 0, n/2, n/4, 3n/4...
+  if (n <= 1) return [0];
+  const res = [];
+  const bits = Math.log2(n);
+  for (let i = 0; i < n; i++) {
+    let r = 0;
+    for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+    res.push(r);
+  }
+  const inv = new Array(n);
+  res.forEach((v, i) => (inv[v] = i));
+  return inv;
+}
+
+function resolveKO(t) {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const m of t.matches) {
+      if (m.stage !== 'ko' || !m.from || m.status !== 'pending') continue;
+      const [fa, fb] = m.from.map((id) => t.matches.find((x) => x.id === id));
+      const wa = fa && (fa.status === 'done' || fa.status === 'bye') ? fa.w : null;
+      const wb = fb && (fb.status === 'done' || fb.status === 'bye') ? fb.w : null;
+      if (wa && m.a !== wa) { m.a = wa; changed = true; }
+      if (wb && m.b !== wb) { m.b = wb; changed = true; }
+    }
+  }
+}
+
+export function standings(g, teamIds, matches) {
+  const rows = Object.fromEntries(teamIds.map((id) => [id, { id, p: 0, w: 0, l: 0, pts: 0, f: 0, a: 0 }]));
+  for (const m of matches) {
+    if (m.status !== 'done') continue;
+    const A = rows[m.a];
+    const B = rows[m.b];
+    if (!A || !B) continue;
+    A.p++; B.p++;
+    A.f += m.sa; A.a += m.sb; B.f += m.sb; B.a += m.sa;
+    if (m.w === m.a) { A.w++; A.pts += 3; B.l++; } else { B.w++; B.pts += 3; A.l++; }
+  }
+  return Object.values(rows).sort((x, y) => y.pts - x.pts || y.f - y.a - (x.f - x.a) || y.f - x.f);
+}
+
+export function koRoundName(teamsInRound) {
+  return { 2: 'النهائي', 4: 'نصف النهائي', 8: 'ربع النهائي', 16: 'دور الـ١٦', 32: 'دور الـ٣٢', 64: 'دور الـ٦٤' }[teamsInRound] || 'الدور الأول';
+}
+
+export function matchLabel(g, tm) {
+  const t = g.tournament;
+  if (tm.stage === 'g') return 'المجموعة ' + t.groups[tm.group].name;
+  if (tm.stage === 'lg') return 'الدوري — الجولة ' + (tm.rr + 1);
+  return koRoundName(t.koSize / 2 ** tm.round);
+}
+
+function advanceTournament(g) {
+  const t = g.tournament;
+  if (t.format === 'groups' && !t.koBuilt) {
+    const gm = t.matches.filter((m) => m.stage === 'g');
+    if (gm.every((m) => m.status === 'done')) {
+      const tables = t.groups.map((gr, gi) => standings(g, gr.teams, gm.filter((m) => m.group === gi)));
+      const adv = Math.max(1, Math.min(t.advance, Math.min(...t.groups.map((x) => x.teams.length))));
+      let entrants = [];
+      if (adv >= 2) {
+        // الأول من كل مجموعة يواجه الثاني من المجموعة التالية
+        const G = tables.length;
+        for (let i = 0; i < G; i++) entrants.push(tables[i][0].id, tables[(i + 1) % G][1].id);
+        for (let k = 2; k < adv; k++) tables.forEach((tb) => tb[k] && entrants.push(tb[k].id));
+        entrants = [...new Set(entrants)];
+      } else {
+        entrants = tables.map((tb) => tb[0].id);
+      }
+      if (entrants.length >= 2) buildKO(t, entrants);
+    }
+  }
+  if (t.koBuilt) {
+    resolveKO(t);
+    const ko = t.matches.filter((m) => m.stage === 'ko');
+    const final = ko.find((m) => m.round === Math.log2(t.koSize) - 1);
+    if (final && final.status === 'done') {
+      const second = final.w === final.a ? final.b : final.a;
+      const semis = ko.filter((m) => m.round === final.round - 1 && m.status === 'done');
+      const thirdC = semis.map((m) => ({ id: m.w === m.a ? m.b : m.a, s: m.w === m.a ? m.sb : m.sa })).sort((x, y) => y.s - x.s);
+      t.champion = final.w;
+      t.podium = [final.w, second, thirdC[0]?.id].filter(Boolean);
+    }
+  }
+  if (t.format === 'league') {
+    if (t.matches.every((m) => m.status === 'done')) {
+      const st = standings(g, g.teams.map((x) => x.id), t.matches);
+      t.champion = st[0].id;
+      t.podium = st.slice(0, 3).map((x) => x.id);
+    }
+  }
+}
+
+export function nextTournamentMatch(g) {
+  const t = g.tournament;
+  if (!t) return null;
+  return t.matches.find((m) => m.status === 'pending' && m.a && m.b) || null;
+}
+
+export function startTournamentMatch(g, bank, tmId) {
+  const t = g.tournament;
+  const tm = t.matches.find((m) => m.id === tmId) || nextTournamentMatch(g);
+  if (!tm || !tm.a || !tm.b) return false;
+  tm.status = 'live';
+  startMatch(g, bank, [tm.a, tm.b], tm.id);
+  return true;
+}
+
+export function teamNextMatch(g, teamId) {
+  const t = g.tournament;
+  if (!t) return null;
+  return t.matches.find((m) => (m.status === 'pending' || m.status === 'live') && (m.a === teamId || m.b === teamId)) || null;
+}
+
+// ---------------- الحالة العامة (بدون أسرار) ----------------
+export function publicState(g) {
+  const p = {
+    v: g.v,
+    code: g.code,
+    title: g.title,
+    mode: g.mode,
+    seq: g.seq,
+    now: Date.now(),
+    teams: g.teams,
+    online: g.online,
+    screen: g.screen,
+    tournament: g.tournament,
+    history: g.history.slice(-30),
+    settings: {
+      phones: g.settings.phones,
+      sounds: g.settings.sounds,
+      lifelines: g.settings.lifelines,
+      passRatio: g.settings.passRatio,
+      showAnswer: g.settings.showAnswer,
+      speedPoints: g.settings.speedPoints,
+    },
+    match: null,
+  };
+  const m = g.match;
+  if (m) {
+    const pm = clone(m);
+    delete pm.log;
+    const cur = pm.cur;
+    if (cur) {
+      const showAns = cur.revealed && g.settings.showAnswer;
+      if (cur.q && !showAns) {
+        delete cur.q.correct;
+        delete cur.q.correctOrder;
+        delete cur.q.answerText;
+      }
+      if (cur.kind === 'final' && cur.state === 'bet' && cur.q) {
+        cur.q = { catName: cur.q.catName, catIcon: cur.q.catIcon, hidden: true };
+      }
+      if (!cur.revealed) {
+        // إخفاء الإجابات الصامتة قبل الكشف
+        const subs = {};
+        for (const [t, s] of Object.entries(cur.subs || {})) subs[t] = { done: true };
+        cur.subs = subs;
+        if (cur.kind === 'final') {
+          cur.bets = Object.fromEntries(Object.keys(cur.bets || {}).map((t) => [t, -1]));
+          cur.result = {};
+        }
+        if (cur.surprise === 'all') cur.result = {};
+      }
+    }
+    p.match = pm;
+  }
+  return p;
+}
