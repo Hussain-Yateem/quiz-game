@@ -38,6 +38,8 @@ export function defaultSettings() {
     passTime: 15,
     passMode: 'all', // all | one | none
     passRatio: 0.5,
+    choicesMode: 'hidden',
+    choicesRatio: 0.5,
     wrongPenalty: false,
     showAnswer: true,
     phones: true,
@@ -125,6 +127,7 @@ function instQ(q, catId, bank) {
   const c = catById(bank, catId);
   const out = { id: q.id, type: q.type, text: q.text, image: q.image || null, cat: catId, catName: c?.name || '', catIcon: c?.icon || '', d: q.d || 2 };
   if (q.zoom) out.zoom = q.zoom;
+  if (q.info) out.info = q.info;
   if (q.type === 'mc') {
     const ord = shuffle(q.choices.map((_, i) => i));
     out._p = ord;
@@ -348,6 +351,7 @@ export function pickCell(g, bank, ci, ri) {
   };
   if (cell.s !== 'gift') cur.q = pickQuestion(g, bank, { cats: [col.cat], d: cell.d });
   if (cell.s !== 'gift' && !cur.q) return false;
+  cur.hideChoices = cell.s !== 'all' && choicesHidden(g, cur.q);
   const others = rotateFrom(m.teams, tt).slice(1);
   if (cell.s === 'all') cur.queue = [];
   else if (S(g).passMode === 'all') cur.queue.push(...others);
@@ -546,7 +550,26 @@ export function continueSurprise(g) {
 function pointsFor(g, cur, team) {
   let p = cur.value * (cur.doubled ? 2 : 1);
   if (cur.kind === 'board' && cur.surprise !== 'all' && cur.ai > 0 && team !== cur.stealBy) p = Math.round((p * S(g).passRatio) / 10) * 10;
-  return p;
+  return withChoices(g, cur, p);
+}
+// لما تنكشف الخيارات تنقص النقاط
+function withChoices(g, cur, p) {
+  if (!cur.choicesShown) return p;
+  const r = S(g).choicesRatio ?? 0.5;
+  return Math.round((p * r) / 10) * 10;
+}
+export const choicesHidden = (g, q) => q?.type === 'mc' && S(g).choicesMode !== 'shown' && !S(g).auto;
+export function showChoices(g) {
+  const cur = g.match?.cur;
+  if (!cur || !cur.hideChoices) return false;
+  cur.hideChoices = false;
+  cur.choicesShown = true;
+  cur.chPts = choicesPrice(g, cur);
+  return true;
+}
+export function choicesPrice(g, cur) {
+  const base = cur.kind === 'board' ? cur.value * (cur.doubled ? 2 : 1) : S(g).speedPoints;
+  return withChoices(g, { ...cur, choicesShown: true }, base);
 }
 
 export function judge(g, ok) {
@@ -573,7 +596,7 @@ export function judge(g, ok) {
     const team = cur.active;
     cur.result[team] = ok;
     if (ok) {
-      const pts = cur.kind === 'zoom' ? cur.buzzPts : cur.tiebreak ? 0 : S(g).speedPoints;
+      const pts = cur.kind === 'zoom' ? cur.buzzPts : cur.tiebreak ? 0 : withChoices(g, cur, S(g).speedPoints);
       m.scores[team] += pts;
       cur.won = { team, pts };
       if (cur.tiebreak) m.tieWinner = team;
@@ -788,7 +811,7 @@ export function speedShow(g, bank, { tiebreak = false, teams = null } = {}) {
   if (m.cur) return false;
   const q = pickQuestion(g, bank, { cats: g.categories, d: tiebreak ? 2 : null, types: ['mc', 'open', 'tf'] });
   if (!q) return false;
-  m.cur = { kind: 'speed', state: 'buzz', q, teams: teams || m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, tiebreak, openedAt: Date.now(), base: { ...m.scores } };
+  m.cur = { kind: 'speed', state: 'buzz', q, teams: teams || m.teams.slice(), order: [], locked: [], active: null, subs: {}, result: {}, revealed: false, timer: null, tiebreak, openedAt: Date.now(), base: { ...m.scores }, hideChoices: choicesHidden(g, q) };
   return true;
 }
 
@@ -1182,6 +1205,7 @@ export function publicState(g) {
     },
     match: null,
     poll: pollPublic(g),
+    ping: g.ping || 0,
   };
   const m = g.match;
   if (m) {
@@ -1193,6 +1217,8 @@ export function publicState(g) {
     if (cur) {
       const showAns = cur.revealed && S(g).showAnswer;
       if (cur.q) delete cur.q._p;
+      if (cur.hideChoices && cur.q && !showAns) { delete cur.q.choices; delete cur.q.correct; }
+      if (cur.q && !cur.revealed) delete cur.q.info;
       if (cur.kind === 'closest' && !cur.revealed && cur.q) delete cur.q.answer;
       delete cur.base;
       if (cur.q && !showAns) {
@@ -1262,11 +1288,12 @@ function deltaFor(g, rec, team, v) {
     if (rec.surprise === 'all') return v === 'ok' ? rec.value : s.wrongPenalty ? -rec.value : 0;
     const idx = rec.queue.indexOf(team);
     if (idx > 0 && team !== rec.stealBy) p = Math.round((p * s.passRatio) / 10) * 10;
+    p = withChoices(g, rec, p);
     return v === 'ok' ? p : s.wrongPenalty ? -p : 0;
   }
   if (rec.kind === 'speed') {
     if (rec.tiebreak) return 0;
-    return v === 'ok' ? s.speedPoints : s.wrongPenalty ? -Math.round(s.speedPoints / 2) : 0;
+    return v === 'ok' ? withChoices(g, rec, s.speedPoints) : s.wrongPenalty ? -Math.round(s.speedPoints / 2) : 0;
   }
   if (rec.kind === 'zoom') return v === 'ok' ? rec.buzzPts || 100 : 0;
   if (rec.kind === 'final') {

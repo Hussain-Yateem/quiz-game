@@ -100,10 +100,11 @@ export async function displayApp(root, code) {
     apply(await rpc('qg_game_public', { p_code: code }));
   } catch {}
   if (!st.state) stage.innerHTML = `<div class="center-msg" style="height:900px"><h1 style="font-size:60px">ما لقينا المسابقة</h1></div>`;
+  const did = Math.random().toString(36).slice(2, 10);
   const room = joinRoom(code, (ev, payload) => ev === 'st' && apply(payload), (s) => {
-    if (s === 'SUBSCRIBED') room.send('ev', { type: 'sync' });
+    if (s === 'SUBSCRIBED') room.send('ev', { type: 'sync', role: 'display', did });
   });
-  setInterval(() => room.send('ev', { type: 'sync' }), 15000);
+  setInterval(() => room.send('ev', { type: 'sync', role: 'display', did }), 12000);
   let lastSec = null;
   setInterval(() => st.tick((secs) => {
     if (secs === lastSec) return;
@@ -129,6 +130,7 @@ export function playSounds(a, b) {
   const cb = b.match?.cur;
   const sk = b.screen?.kind;
   if (sk !== a.screen?.kind && (sk === 'result' || sk === 'podium')) return sfx.fanfare();
+  if (b.ping && b.ping !== a.ping) return sfx.fanfare();
   if (sk === 'awards' && (a.screen?.kind !== 'awards' || a.screen.i !== b.screen.i)) return sfx.fanfare();
   if (sk === 'opening' && a.screen?.kind !== 'opening') return sfx.reveal();
   if (b.tournament && a.tournament && b.tournament.drawn > a.tournament.drawn) return sfx.draw();

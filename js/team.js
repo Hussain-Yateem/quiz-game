@@ -173,7 +173,8 @@ export async function teamApp(root, code, teamId) {
     const q = c.q;
     const sent = c.subs?.[teamId];
     if (q.type === 'mc' || q.type === 'tf') {
-      if (sent) return `<div class="msg">📨 تم إرسال إجابتكم<small>${esc(q.choices[pickedLocal[q.id]] ?? '')}</small></div>`;
+      if (q.type === 'mc' && !q.choices) return `<div class="msg">🗣️ قولوا الجواب بصوتكم<small>الخيارات مخفية، والمقدّم يقدر يطلعها بنقاط أقل</small></div>`;
+      if (sent) return `<div class="msg">📨 تم إرسال إجابتكم<small>${esc(q.choices?.[pickedLocal[q.id]] ?? '')}</small></div>`;
       return `<div class="t-choices">${q.choices.map((ch, i) => `<button class="btn ${(c.removed || []).includes(i) ? 'removed' : ''}" data-ans="${i}"><span class="L">${LETTERS[i]}</span>${esc(ch)}</button>`).join('')}</div>`;
     }
     if (q.type === 'order') {
@@ -193,7 +194,7 @@ export async function teamApp(root, code, teamId) {
     if (!items.length) return '';
     return `<div class="lifebar">${items.map((k) => {
       let ok = life[k] > 0;
-      if (k === 'fifty') ok = ok && c.q.type === 'mc' && c.q.choices.length >= 4 && !(c.removed || []).length && !c.subs?.[teamId];
+      if (k === 'fifty') ok = ok && c.q.type === 'mc' && (c.q.choices?.length || 0) >= 4 && !(c.removed || []).length && !c.subs?.[teamId];
       if (k === 'double') ok = ok && c.ai === 0 && !c.doubled && !c.subs?.[teamId];
       if (k === 'steal') ok = ok && !c.stealBy && !(teamId in (c.result || {}));
       return `<button class="btn" data-life="${k}" ${ok ? '' : 'disabled'}><span>${LIFELINES[k].icon}</span>${LIFELINES[k].name}</button>`;

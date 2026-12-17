@@ -559,7 +559,9 @@ function questionBody(p, c, { showChosen = true } = {}) {
   const revealed = c.revealed;
   let out = '';
   if (q.image) out += `<img class="qimg" src="${esc(q.image)}" alt="" referrerpolicy="no-referrer">`;
-  if (q.type === 'mc' || q.type === 'tf') {
+  if (q.type === 'mc' && !q.choices) {
+    if (!revealed) out += `<div class="q-hidden">🗣️ جاوبوا بصوتكم<small>الخيارات مخفية، وإذا طلعت تنقص النقاط</small></div>`;
+  } else if (q.type === 'mc' || q.type === 'tf') {
     const chosen = new Set();
     if (showChosen && revealed) Object.values(c.subs || {}).forEach((s) => s && s.a != null && chosen.add(Number(s.a)));
     out += `<div class="choices n${q.choices.length}">${q.choices
@@ -577,6 +579,7 @@ function questionBody(p, c, { showChosen = true } = {}) {
     out += `<div class="open-hint">🎤 إجابة مفتوحة</div>`;
   }
   if (revealed && (q.type === 'mc' || q.type === 'tf') && q.answerText && !q.choices) out += `<div class="open-answer">${esc(q.answerText)}</div>`;
+  if (c.choicesShown && !revealed) out += `<div style="text-align:center"><span class="ch-badge">👀 الخيارات ظهرت: السؤال صار بـ ${ar(c.chPts || 0)}</span></div>`;
   return out;
 }
 
@@ -601,7 +604,7 @@ function questionView(p, m, c) {
     else side = `<div class="who">أسرع فريق${chip(p, active, 'big')}</div>`;
     if (c.order?.length) side += `<div class="queue buzz">${c.order.map((id, i) => `<span class="${(c.locked || []).includes(id) ? 'done' : id === active ? 'now' : ''}">${ar(i + 1)}. ${chip(p, id)}</span>`).join('')}</div>`;
   }
-  const value = c.kind === 'board' ? `<span class="qval">${ar(c.value * (c.doubled ? 2 : 1))}${c.doubled ? ' 💥' : ''}</span>` : c.tiebreak ? '<span class="qval">⚖️ سؤال الحسم</span>' : '';
+  const value = c.kind === 'board' ? `<span class="qval">${c.choicesShown ? `<s style="opacity:.5">${ar(c.value * (c.doubled ? 2 : 1))}</s> ${ar(c.chPts || 0)}` : ar(c.value * (c.doubled ? 2 : 1))}${c.doubled ? ' 💥' : ''}</span>` : c.tiebreak ? '<span class="qval">⚖️ سؤال الحسم</span>' : '';
   return `<div class="qview">
     <div class="qmain A">
       <div class="qmeta"><span class="qcat">${esc(q.catIcon)} ${esc(q.catName)}</span>${value}</div>

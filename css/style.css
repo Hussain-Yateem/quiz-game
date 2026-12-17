@@ -698,3 +698,44 @@ details.status summary::-webkit-details-marker { display: none; }
 .vt-opts { display: grid; gap: 10px; }
 .vt-opts .btn { justify-content: flex-start; font-size: 19px; padding: 16px; text-align: start; white-space: normal; }
 .vt-opts .btn.sel { outline: 3px solid var(--gold); background: color-mix(in srgb, var(--gold) 18%, var(--card)); }
+
+/* المقدّم: معلومات السؤال والإعدادات المتقدمة */
+.q-info { font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.6; }
+.q-flag { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--muted); background: color-mix(in srgb, var(--line) 50%, transparent); border-radius: 10px; padding: 6px 10px; }
+.q-flag.on { color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+details.adv { border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+details.adv > summary { cursor: pointer; font-weight: 700; list-style: none; }
+details.adv > summary::-webkit-details-marker { display: none; }
+details.adv > summary::after { content: '▾'; float: left; color: var(--muted); }
+details.adv[open] > summary::after { content: '▴'; }
+/* شاشة العرض: الخيارات المخفية */
+.q-hidden { margin-top: 34px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 38px; font-weight: 700; color: var(--gold); font-family: var(--display); }
+.q-hidden small { font-size: 22px; color: var(--muted); font-weight: 400; }
+.ch-badge { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; padding: 8px 20px; border-radius: 999px; background: color-mix(in srgb, var(--gold) 16%, transparent); color: var(--gold); font-size: 24px; font-weight: 700; }
+
+/* صندوق الأدوات */
+.tools-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tool { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: start; padding: 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit; cursor: pointer; min-height: 96px; }
+.tool:active { transform: scale(.98); }
+.tool .ti { font-size: 26px; }
+.tool b { font-size: 15px; }
+.tool small { font-size: 12px; color: var(--muted); line-height: 1.4; }
+/* فحص الاتصال */
+.ready-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--line); margin-top: 8px; }
+.ready-row > span { font-size: 24px; }
+.ready-row small { display: block; color: var(--muted); font-size: 12px; }
+.ready-row > b { font-size: 20px; }
+.ready-row.ok { border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
+.ready-row.ok > b { color: var(--ok); }
+.ready-row.bad { border-color: color-mix(in srgb, var(--bad) 55%, transparent); }
+.ready-row.bad > b { color: var(--bad); }
+.ready-teams { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ready-teams .rt { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); opacity: .55; }
+.ready-teams .rt.on { opacity: 1; border-color: var(--ok); }
+
+/* اللابتوب والشاشات العريضة: المعاينة على جنب والتحكم على جنب */
+@media (min-width: 1000px) {
+  .app.game-app { max-width: 1320px; display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 28px; align-items: start; }
+  .game-app .ga-side { position: sticky; top: 80px; }
+}
+@media (min-width: 1000px) { body:has(.game-app) .topbar .in { max-width: 1320px; } }

@@ -1050,11 +1050,16 @@ function settingsForm(s, opts = {}) {
     ${s.auto ? sw('autoAwards', '🏅 اعرض الجوائز تلقائياً قبل التتويج') : ''}
     <label class="f">مظهر شاشة العرض</label>
     <div class="seg" data-seg="theme"><button data-v="dark" class="${s.theme !== 'light' ? 'on' : ''}">🌙 داكن</button><button data-v="light" class="${s.theme === 'light' ? 'on' : ''}">☀️ فاتح</button></div>
+    ${s.auto ? '' : `<label class="f">خيارات الأسئلة</label>
+    <div class="seg" data-seg="choicesMode"><button data-v="hidden" class="${s.choicesMode !== 'shown' ? 'on' : ''}">🙈 مخفية لين تطلعها</button><button data-v="shown" class="${s.choicesMode === 'shown' ? 'on' : ''}">👀 ظاهرة من البداية</button></div>
+    ${s.choicesMode !== 'shown' ? `<p class="muted" style="font-size:13px;margin:6px 0 0">الفريق يجاوب بصوته، وإذا ما عرفوا تطلع لهم الخيارات بنقاط أقل</p><label class="f">النقاط بعد ما تطلع الخيارات</label>
+    <div class="seg" data-seg="choicesRatio"><button data-v="0.5" class="${(s.choicesRatio ?? 0.5) === 0.5 ? 'on' : ''}">النص</button><button data-v="0.75" class="${s.choicesRatio === 0.75 ? 'on' : ''}">ثلاثة أرباع</button><button data-v="1" class="${s.choicesRatio === 1 ? 'on' : ''}">بدون خصم</button></div>` : ''}`}
     ${opts.tournament ? '' : `    <h3 style="margin:22px 0 6px">الجولات</h3>
     ${sw('rounds.board', '🎯 لوحة الفئات')}${sw('wheel', '🎡 عجلة الحظ في لوحة الفئات')}${sw('rounds.order', '🔢 رتّب الأحداث')}${sw('rounds.closest', '🧮 أقرب رقم')}${sw('rounds.zoom', '🔍 الصورة المقرّبة')}${sw('rounds.charades', '🎭 مثّلها بدون كلام')}${sw('rounds.speed', '⚡ جولة السرعة')}${sw('rounds.final', '💰 الرهان الأخير')}
     <div class="grid2">${num('boardRows', 'أسئلة كل فئة في اللوحة', [3, 4, 5])}${num('boardCats', 'عدد الفئات في اللوحة', [2, 3, 4, 5, 6])}${num('orderCount', 'أسئلة الترتيب', [2, 3, 4, 5])}${num('closestCount', 'أسئلة أقرب رقم', [2, 3, 4, 5])}${num('zoomCount', 'عدد الصور', [3, 4, 5, 6, 8])}${num('speedCount', 'عدد أسئلة السرعة', [3, 5, 7, 10])}${num('speedPoints', 'نقاط سؤال السرعة', [100, 200, 300, 500])}</div>`}
     <div class="card row" style="margin-top:14px;align-items:center;gap:10px"><div class="grow"><b>🎡 خانات عجلة الحظ</b><div class="muted" style="font-size:13px">${wheelSummary(s.wheelCfg)}</div></div><button class="btn small" data-wheeled>تعديل</button></div>
-    <h3 style="margin:22px 0 6px">الوقت والتحويل</h3>
+    <details class="adv" style="margin-top:18px"><summary>⚙️ إعدادات متقدمة <span class="muted" style="font-size:13px;font-weight:400">(الأوقات، التحويل، المساعدات، الصوت)</span></summary>
+    <h3 style="margin:16px 0 6px">الوقت والتحويل</h3>
     <div class="grid2">${num('answerTime', 'وقت الإجابة (ثانية)', [10, 15, 20, 30, 45, 60, 90])}${num('passTime', 'وقت الفريق المحوَّل له', [10, 15, 20, 30, 45])}${num('speedTime', 'وقت الإجابة في السرعة', [5, 10, 15, 20])}${num('orderTime', 'وقت الترتيب', [20, 30, 45, 60, 90])}${num('closestTime', 'وقت أقرب رقم', [20, 30, 45, 60])}${num('zoomTime', 'مدة ابتعاد الصورة', [10, 15, 20, 30])}${num('charadesTime', 'وقت التمثيل لكل فريق', [30, 45, 60, 90, 120])}${num('charadesSkips', 'مرات التخطي في التمثيل', [0, 1, 2, 3, 5])}${num('finalTime', 'وقت الرهان الأخير', [30, 45, 60, 90])}</div>
     <label class="f">إذا أخطأ الفريق أو انتهى وقته</label>
     <div class="seg" data-seg="passMode"><button data-v="all" class="${s.passMode === 'all' ? 'on' : ''}">يدور على الكل</button><button data-v="one" class="${s.passMode === 'one' ? 'on' : ''}">لفريق واحد</button><button data-v="none" class="${s.passMode === 'none' ? 'on' : ''}">بدون تحويل</button></div>
@@ -1063,7 +1068,8 @@ function settingsForm(s, opts = {}) {
     <h3 style="margin:22px 0 6px">وسائل المساعدة</h3>
     ${sw('lifelines.fifty', '✂️ حذف إجابتين')}${sw('lifelines.steal', '🕵️ سرقة السؤال')}${sw('lifelines.double', '💥 مضاعفة النقاط')}
     <h3 style="margin:22px 0 6px">خيارات أخرى</h3>
-    ${sw('surprises', '🎁 بطاقات مفاجأة في اللوحة')}${sw('wrongPenalty', '➖ خصم نقاط على الإجابة الخطأ')}${sw('showAnswer', '✅ إظهار الإجابة الصحيحة بعد كل سؤال')}${s.auto ? '' : sw('phones', '📱 الفرق تجاوب من جوالاتها')}${sw('sounds', '🔊 المؤثرات الصوتية')}`;
+    ${sw('surprises', '🎁 بطاقات مفاجأة في اللوحة')}${sw('wrongPenalty', '➖ خصم نقاط على الإجابة الخطأ')}${sw('showAnswer', '✅ إظهار الإجابة الصحيحة بعد كل سؤال')}${s.auto ? '' : sw('phones', '📱 الفرق تجاوب من جوالاتها')}${sw('sounds', '🔊 المؤثرات الصوتية')}
+    </details>`;
 }
 
 function bindSettings(box, s, opts) {
@@ -1081,10 +1087,15 @@ function bindSettings(box, s, opts) {
     const b = e.target.closest('button');
     if (!b) return;
     const k = seg.dataset.seg;
-    s[k] = k === 'passRatio' ? Number(b.dataset.v) : k === 'auto' ? b.dataset.v === '1' : b.dataset.v;
+    s[k] = k === 'passRatio' || k === 'choicesRatio' ? Number(b.dataset.v) : k === 'auto' ? b.dataset.v === '1' : b.dataset.v;
     if (k === 'auto' && s.auto) s.phones = true;
     seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
-    if (k === 'auto') { box.innerHTML = settingsForm(s, box._opts || {}); bindSettings(box, s, box._opts); }
+    if (k === 'auto' || k === 'choicesMode') {
+      const adv = box.querySelector('details.adv')?.open;
+      box.innerHTML = settingsForm(s, box._opts || {});
+      bindSettings(box, s, box._opts);
+      if (adv) box.querySelector('details.adv').open = true;
+    }
   }));
 }
 
@@ -1194,20 +1205,20 @@ async function gameView(code, openLinks) {
   }, 3000);
   root.innerHTML = `
   <div class="topbar"><div class="in"><button class="btn small ghost" id="backBtn">→</button><span class="conn" id="connDot"></span><h1>${esc(G.title)}</h1><span class="code" dir="ltr">${code}</span><button class="theme-btn" id="themeBtn">${themeIcon()}</button></div></div>
-  <div class="app">
+  <div class="app game-app"><div class="ga-side">
     <div class="row" style="margin-bottom:12px">
       <button class="btn small ghost grow" id="linksBtn">🔗 الروابط</button>
       <button class="btn small ghost grow" id="screensBtn">📺 الشاشة</button>
-      <button class="btn small ghost grow" id="setBtn">⚙️ الإعدادات</button>
+      <button class="btn small grow" id="toolsBtn">🧰 الأدوات</button>
     </div>
     ${G.settings.auto ? `<div class="auto-banner" style="margin-bottom:12px"><span style="font-size:22px">🤖</span><div class="grow"><b>الوضع التلقائي</b><div class="muted" style="font-size:13px">افتح الشاشة الكاملة على التلفزيون، واللعبة تمشي لحالها</div></div></div>` : ''}
     <button class="btn primary wide" id="fullBtn" style="margin-bottom:12px">📺 فتح الشاشة الكاملة على هذا الجهاز</button>
     <div id="previewBox" class="${showPreview ? '' : 'hidden'}" style="margin-bottom:12px"><div class="preview-wrap" id="pw"><div class="stage no-anim" id="pstage"></div></div></div>
-    <div id="ctl" class="ctl"></div>
+    </div><div id="ctl" class="ctl"></div>
   </div>`;
   $('#backBtn').onclick = () => go('');
   $('#linksBtn').onclick = linksSheet;
-  $('#setBtn').onclick = settingsSheet;
+  $('#toolsBtn').onclick = toolsSheet;
   $('#screensBtn').onclick = screensSheet;
   $('#fullBtn').onclick = openFullStage;
   $('#themeBtn').onclick = () => { toggleTheme(); $('#themeBtn').textContent = themeIcon(); };
@@ -1374,7 +1385,9 @@ function onRoom(event, p) {
   switch (p.type) {
     case 'hello':
     case 'sync':
+      if (p.role === 'display' && p.did) dispSeen[p.did] = Date.now();
       broadcast(false);
+      if (!G.match) softCtl();
       if (!$('#ctl .status')) return;
       updateOnline();
       return;
@@ -1599,8 +1612,11 @@ function questionHost(c) {
   return `<div class="muted" style="font-size:13px">${esc(q.catIcon)} ${esc(q.catName)}${c.value ? '، ' + ar(c.value * (c.doubled ? 2 : 1)) + ' نقطة' : ''}${c.doubled ? ' 💥' : ''}</div>
     <div class="q-host">${esc(q.text)}</div>
     ${q.type === 'order' ? `<div class="muted" style="margin-top:6px">المعروض: ${q.items.map(esc).join('، ')}</div>` : ''}
-    <div class="ans-host">✅ ${esc(ans)}</div>`;
+    <div class="ans-host">✅ ${esc(ans)}</div>
+    ${q.info ? `<div class="q-info">📖 ${esc(q.info)}</div>` : ''}
+    ${c.hideChoices ? '<div class="q-flag">🙈 الخيارات مخفية عن الفرق: يجاوبون بصوتهم</div>' : c.choicesShown ? `<div class="q-flag on">👀 الخيارات ظاهرة: السؤال صار بـ ${ar(c.chPts || 0)}</div>` : ''}`;
 }
+const showChoicesBtn = (c) => (c.hideChoices ? `<div class="btns" style="margin-top:0">${btn('showChoices', `👀 ما عرفوا؟ اعرض الخيارات (يصير بـ ${ar(E.choicesPrice(G, c))})`, 'full')}</div>` : '');
 
 function renderCtl() {
   const ctl = $('#ctl');
@@ -1632,11 +1648,78 @@ function findBankQ(id) {
 }
 function toolsRow() {
   const c = G.match?.cur;
-  const fixable = G.match ? E.correctable(G).length : 0;
-  const live = c && c.base && (c.state === 'reveal' || c.revealed);
-  const qok = c?.q?.id && findBankQ(c.q.id);
-  return `${pollCtl()}<div class="row ctl-tools" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${undoStack.length ? btn('undo', '↩️ تراجع', 'small ghost') : ''}${fixable ? btn('fixRes', '✏️ تصحيح النتيجة', live ? 'small' : 'small ghost') : ''}${qok ? btn('fixAns', '❓ الجواب غلط؟', 'small ghost') : ''}${btn('polls', '📣 الجمهور والشباب', 'small ghost')}</div>`;
+  const live = c && c.base && (c.state === 'reveal' || c.revealed) && E.correctable(G).length;
+  const row = undoStack.length || live ? `<div class="row ctl-tools" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${undoStack.length ? btn('undo', '↩️ تراجع', 'small ghost') : ''}${live ? btn('fixRes', '✏️ تعديل النتيجة', 'small ghost') : ''}</div>` : '';
+  return pollCtl() + row;
 }
+
+// ---------- صندوق الأدوات ----------
+function toolsSheet() {
+  const c = G.match?.cur;
+  const t = G.tournament;
+  const hasStats = G.stats && E.computeAwards(G).length;
+  const hasWinner = t?.champion || (G.mode === 'quick' && G.history.length);
+  const items = [
+    ['fixRes', '✏️', 'تصحيح النتيجة', 'اقلب حكم أي فريق والنقاط تتعدل', G.match && E.correctable(G).length],
+    ['fixAns', '❓', 'الجواب غلط؟', 'عدّل جواب السؤال الحالي في البنك', c?.q?.id && findBankQ(c.q.id)],
+    ['undo', '↩️', 'تراجع خطوة', 'يرجّع آخر حركة', undoStack.length],
+    ['polls', '📣', 'الجمهور والشباب', 'أسئلة يصوّت عليها الحضور', true],
+    ['check', '🔍', 'فحص الاتصال', 'الشاشة والفرق والصوت', true],
+    ['opening', '🎬', 'فقرة الافتتاح', 'عرض البداية والعد التنازلي', !G.match],
+    ['awards', '🏅', 'عرض الجوائز', 'أسرع جرس، العقل المدبّر...', !G.match && hasStats],
+    ['hall', '🏆', 'لوحة الشرف', 'أبطال بطولاتك السابقة', !G.match],
+    ['certs', '📜', 'الشهادات', 'شهادات المراكز الأولى', !G.match && hasWinner],
+    ['settings', '⚙️', 'الإعدادات', 'الوقت، الخيارات، الجولات', true],
+  ].filter((x) => x[4]);
+  sheet(`<h2>🧰 الأدوات</h2><div class="tools-grid">${items.map(([k, i, n, d]) => `<button class="tool" data-tool="${k}"><span class="ti">${i}</span><b>${n}</b><small>${d}</small></button>`).join('')}</div><button class="btn ghost wide" style="margin-top:12px" data-close>إغلاق</button>`, (el, close) => {
+    el.onclick = (e) => {
+      const b = e.target.closest('[data-tool],[data-close]');
+      if (!b) return;
+      close();
+      const k = b.dataset.tool;
+      if (!k) return;
+      if (k === 'settings') return settingsSheet();
+      if (k === 'check') return checkSheet();
+      const fake = document.createElement('button');
+      fake.dataset.a = k;
+      onCtlClick({ target: fake });
+    };
+  });
+}
+
+// ---------- فحص الاتصال ----------
+let softT = null;
+function softCtl() {
+  if (softT) return;
+  softT = setTimeout(() => { softT = null; if (!G.match && !document.querySelector('.sheet input:focus')) renderCtl(); }, 900);
+}
+const dispSeen = {};
+const displaysOn = () => Object.values(dispSeen).filter((t) => Date.now() - t < 40000).length;
+function readinessHtml() {
+  const nd = displaysOn();
+  const teams = G.settings.phones ? G.teams.map((tm) => ({ tm, on: Date.now() - (G.online?.[tm.id] || 0) < 25000 })) : [];
+  const off = teams.filter((x) => !x.on).length;
+  return `<div class="ready-row ${nd ? 'ok' : 'bad'}"><span>📺</span><div class="grow"><b>شاشة العرض</b><small>${nd ? `${ar(nd)} متصلة` : 'ما فيه شاشة متصلة: افتح رابط الشاشة على التلفزيون'}</small></div><b>${nd ? '✓' : '✗'}</b></div>
+    ${G.settings.phones ? `<div class="ready-row ${off ? 'bad' : 'ok'}"><span>📱</span><div class="grow"><b>جوالات الفرق</b><small>${off ? `باقي ${ar(off)} من ${ar(teams.length)} ما دخلوا` : 'كل الفرق متصلة'}</small></div><b>${off ? '✗' : '✓'}</b></div>
+    <div class="ready-teams">${teams.map(({ tm, on }) => `<span class="rt ${on ? 'on' : ''}" style="--c:${tm.color}">${esc(tm.icon)} ${esc(tm.name)}</span>`).join('')}</div>` : ''}`;
+}
+function checkSheet() {
+  sheet('', (el, close) => {
+    const draw = () => {
+      el.innerHTML = `<h2>🔍 فحص الاتصال</h2>${readinessHtml()}
+        <div class="btns" style="margin-top:12px">${btn('', '🔊 جرّب الصوت على الشاشة', 'full').replace('data-a=""', 'data-ping')}<button class="btn ghost full" data-links>🔗 الروابط ورموز المسح</button><button class="btn ghost full" data-close>تم</button></div>
+        <p class="muted" style="font-size:12px;margin:8px 0 0">إذا ما طلع صوت: اضغط مرة على شاشة التلفزيون عشان المتصفح يسمح بالصوت.</p>`;
+    };
+    draw();
+    const iv = setInterval(() => (el.isConnected ? draw() : clearInterval(iv)), 2000);
+    el.onclick = (e) => {
+      if (e.target.closest('[data-close]')) { clearInterval(iv); return close(); }
+      if (e.target.closest('[data-links]')) { clearInterval(iv); close(); return linksSheet(); }
+      if (e.target.closest('[data-ping]')) { if (passive) return; G.ping = Date.now(); commit({ noUndo: true }); toast('🔊 أرسلنا صوت للشاشة', 'ok'); }
+    };
+  });
+}
+
 function pollCtl() {
   if (G.screen?.kind !== 'poll') return '';
   const r = P.runById(G, G.screen.run);
@@ -1852,9 +1935,8 @@ function noMatchCtl() {
     out += `<div class="status"><h3>🏅 الجوائز (${ar(s.i + 1)} من ${ar(s.list.length)})</h3>${aw ? `<div>${esc(aw.icon)} <b>${esc(aw.title)}</b>: ${chip(aw.team)}</div><div class="muted" style="font-size:13px">${esc(aw.value)}</div>` : ''}</div><div class="btns">${btn('awardsNext', s.i < s.list.length - 1 ? 'الجائزة التالية ←' : (t?.champion ? '🏆 منصة التتويج' : 'إنهاء'), 'primary big full')}</div>`;
     return out;
   }
-  const hasStats = G.stats && E.computeAwards(G).length;
-  const hasWinner = t?.champion || (G.mode === 'quick' && G.history.length);
-  out += `<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">${btn('opening', '🎬 فقرة الافتتاح', 'small ghost')}${hasStats ? btn('awards', '🏅 عرض الجوائز', 'small ghost') : ''}${btn('hall', '🏆 لوحة الشرف', 'small ghost')}${hasWinner ? btn('certs', '📜 الشهادات', 'small ghost') : ''}</div>`;
+  const fresh = !G.history.length && !(t && t.drawDone);
+  if (fresh) out += `<div class="status"><h3>🔍 قبل البداية</h3>${readinessHtml()}<div class="row" style="gap:8px;margin-top:10px">${btn('ping', '🔊 جرّب الصوت', 'small ghost')}${btn('opening', '🎬 فقرة الافتتاح', 'small ghost')}</div></div>`;
   if (sc === 'opening') out += `<div class="status"><h3>🎬 الافتتاح شغّال على الشاشة</h3><p class="muted" style="margin:0">ينتهي بعد العد التنازلي، وبعدها ابدأ ${t ? 'القرعة' : 'المباراة'}</p></div>`;
   if (sc === 'result' && G.screen.rec) {
     const rec = G.screen.rec;
@@ -2025,12 +2107,14 @@ function boardQCtl(m, c, head) {
   const active = c.queue[c.ai];
   const q = c.q;
   let judgeBtns = '';
-  if (q.type === 'mc' || q.type === 'tf') {
+  if ((q.type === 'mc' && !c.hideChoices) || q.type === 'tf') {
     judgeBtns = `<p class="muted" style="margin:4px 0">اضغط الخيار اللي قاله الفريق:</p><div class="host-choices">${q.choices.map((ch, i) => (c.removed.includes(i) ? '' : `<button class="btn ${i === q.correct ? 'is-correct' : ''}" data-a="choose" data-x="${i}">${['أ', 'ب', 'ج', 'د', 'هـ', 'و'][i]}. ${esc(ch)}</button>`)).join('')}</div>`;
   }
   return `<div class="status">${head}<div style="margin-bottom:8px">${c.ai > 0 ? (active === c.stealBy ? '🕵️ سرقة: ' : '↪️ محوّل إلى: ') : 'يجاوب: '}${chip(active)}</div>${questionHost(c)}<div style="margin-top:10px">${hostTimer(c)}</div>${subsCtl(m, c)}</div>
+    <div class="btns">${btn('judge', '✅ صح', 'ok big', '1')}${btn('judge', '❌ خطأ', 'bad big', '0')}</div>
+    ${showChoicesBtn(c)}
     ${judgeBtns ? `<div class="status">${judgeBtns}</div>` : ''}
-    <div class="btns">${btn('judge', '✅ صح', 'ok big', '1')}${btn('judge', '❌ خطأ', 'bad big', '0')}${btn('revealNow', 'اكشف الإجابة بدون نقاط', 'ghost full')}</div>${lifeCtl(m, c)}`;
+    <div class="btns">${btn('revealNow', 'اكشف الإجابة بدون نقاط', 'ghost full')}</div>${lifeCtl(m, c)}`;
 }
 
 function speedCtl(m, c, head) {
@@ -2041,12 +2125,12 @@ function speedCtl(m, c, head) {
   if (c.state === 'buzz') {
     const can = c.teams.filter((id) => !c.locked.includes(id) && !c.order.includes(id));
     return `<div class="status">${head}${c.tiebreak ? '<h3>⚖️ سؤال الحسم</h3>' : ''}${questionHost(c)}<p class="muted">الأزرار مفتوحة. إذا ضغط فريق بدون جوال اختره هنا:</p><div class="row">${can.map((id) => btn('hostBuzz', `⚡ ${esc(T(id).name)}`, 'small', id)).join('')}</div></div>
-      <div class="btns">${btn('revealNow', 'اكشف الإجابة', 'ghost full')}</div>`;
+      ${showChoicesBtn(c)}<div class="btns">${btn('revealNow', 'اكشف الإجابة', 'ghost full')}</div>`;
   }
   let judgeBtns = '';
-  if (q.type === 'mc' || q.type === 'tf') judgeBtns = `<div class="status"><div class="host-choices">${q.choices.map((ch, i) => `<button class="btn ${i === q.correct ? 'is-correct' : ''}" data-a="choose" data-x="${i}">${['أ', 'ب', 'ج', 'د'][i]}. ${esc(ch)}</button>`).join('')}</div></div>`;
-  return `<div class="status">${head}<div style="margin-bottom:8px">أسرع فريق: ${chip(c.active)}</div>${questionHost(c)}<div style="margin-top:10px">${hostTimer(c)}</div>${subsCtl(m, c)}</div>${judgeBtns}
-    <div class="btns">${btn('judge', '✅ صح', 'ok big', '1')}${btn('judge', '❌ خطأ', 'bad big', '0')}</div>`;
+  if ((q.type === 'mc' && !c.hideChoices) || q.type === 'tf') judgeBtns = `<div class="status"><div class="host-choices">${q.choices.map((ch, i) => `<button class="btn ${i === q.correct ? 'is-correct' : ''}" data-a="choose" data-x="${i}">${['أ', 'ب', 'ج', 'د'][i]}. ${esc(ch)}</button>`).join('')}</div></div>`;
+  return `<div class="status">${head}<div style="margin-bottom:8px">أسرع فريق: ${chip(c.active)}</div>${questionHost(c)}<div style="margin-top:10px">${hostTimer(c)}</div>${subsCtl(m, c)}</div>
+    <div class="btns">${btn('judge', '✅ صح', 'ok big', '1')}${btn('judge', '❌ خطأ', 'bad big', '0')}</div>${showChoicesBtn(c)}${judgeBtns}`;
 }
 
 function finalCtl(m, c, head) {
@@ -2084,6 +2168,7 @@ function onCtlClick(e) {
   const [x1, x2] = (x || '').split('|');
   if (a === 'undo') return undo();
   if (a === 'polls') return pollsSheet();
+  if (a === 'ping') { G.ping = Date.now(); commit({ noUndo: true }); return toast('🔊 أرسلنا صوت للشاشة', 'ok'); }
   if (a === 'pollClose') { P.setPollState(G, G.screen.run, 'closed'); return commit(); }
   if (a === 'pollReveal') { P.setPollState(G, G.screen.run, 'revealed'); return commit(); }
   if (a === 'pollReopen') { P.setPollState(G, G.screen.run, 'open'); return commit(); }
@@ -2104,6 +2189,7 @@ function onCtlClick(e) {
     else { G.awardsShown = true; G.screen = G.tournament?.champion ? { kind: 'podium' } : { kind: 'lobby' }; }
     return commit();
   }
+  if (a === 'showChoices') { if (E.showChoices(G)) commit(); return; }
   if (a === 'clset') {
     const v = $('#cl_' + b.dataset.x)?.value;
     if (!E.closestSet(G, b.dataset.x, v)) return toast('اكتب رقم صحيح', 'bad');
