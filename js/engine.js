@@ -694,7 +694,8 @@ export function nextAfterReveal(g) {
   } else if (cur.kind === 'speed') {
     m.cur = null;
     if (cur.tiebreak) {
-      if (!m.tieWinner) m.stage = 'done';
+      // بعد سؤال الحسم نرجع لشاشة النهاية دايماً: إذا فاز أحد تطلع النتيجة، وإذا ما فاز أحد يقدر المقدم يعيد الحسم
+      m.stage = 'done';
       return;
     }
     m.speed.left--;
